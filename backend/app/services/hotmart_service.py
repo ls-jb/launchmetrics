@@ -37,7 +37,9 @@ STATUS_POR_EVENTO = {
     "PURCHASE_EXPIRED": "cancelada",
     "PURCHASE_REFUNDED": "reembolsada",
     "PURCHASE_CHARGEBACK": "reembolsada",
-    "PURCHASE_PROTEST": "reembolsada",
+    # Pedido de reembolso / disputa aberta: a venda continua valendo até o
+    # reembolso sair (PURCHASE_REFUNDED ou CHARGEBACK). Decisão da equipe.
+    "PURCHASE_PROTEST": "aprovada",
     # NOTAS — eventos que ignoramos de propósito:
     # - PURCHASE_OUT_OF_SHOPPING_CART: abandono de carrinho, não é venda
     # - SUBSCRIPTION_CANCELLATION: cancelamento de assinatura. Não vem com
@@ -93,7 +95,7 @@ async def processar(
     novos_dados["payload_bruto"] = payload
 
     if venda_existente:
-        _atualizar(venda_existente, novos_dados)
+        _atualizar(venda_existente, novos_dados, evento)
         venda_para_sheets = venda_existente
     else:
         venda_para_sheets = _criar(db, str(external_id), novos_dados)
@@ -334,10 +336,18 @@ def _criar(db: AsyncSession, external_id: str, dados: dict[str, Any]) -> Venda:
     return venda
 
 
-def _atualizar(venda: Venda, dados: dict[str, Any]) -> None:
+def _status_apos_evento(atual: str, novo: str, evento: str) -> str:
+    """Disputa que chega depois do reembolso (fora de ordem) não traz a
+    venda de volta: reembolso já saiu, ela continua reembolsada."""
+    if evento == "PURCHASE_PROTEST" and atual == "reembolsada":
+        return atual
+    return novo
+
+
+def _atualizar(venda: Venda, dados: dict[str, Any], evento: str = "") -> None:
     """Webhook pode chegar várias vezes pra mesma venda (pending → approved → refunded).
     Atualiza só status, payload_bruto e campos que podem variar."""
-    venda.status = dados["status"]
+    venda.status = _status_apos_evento(venda.status, dados["status"], evento)
     venda.payload_bruto = dados["payload_bruto"]
     # Líquido/bruto acompanham o payload mais recente que trouxer o dado
     for campo in ("valor_bruto", "valor_liquido"):

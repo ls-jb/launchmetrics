@@ -92,7 +92,7 @@ function BlocosPrincipais({ resumo }: { resumo: ResumoPerpetuo }) {
         valor={formatBRLPreciso(resumo.faturamento_liquido)}
         corValor={VERDE}
         sub={subInternacional(resumo)}
-        dica={`Faturamento Bruto − Taxa Hotmart (${rotuloTaxaHotmart(resumo)} por venda). Comissão de afiliado não é descontada. Vendas em dólar/euro entram convertidas pra reais. Reembolsos não entram.`}
+        dica={`Faturamento Bruto − Taxa Hotmart (${rotuloTaxaHotmart(resumo)} por venda). Comissão de afiliado não é descontada. Vendas em dólar/euro entram convertidas pra reais. Venda em disputa conta até o reembolso sair; reembolsadas não entram.`}
       />
     </div>
   )
