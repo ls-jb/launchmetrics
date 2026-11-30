@@ -401,7 +401,7 @@ export interface ResumoEtapaPerpetuo {
 export interface ResumoPerpetuo {
   faturamento_liquido: number
   faturamento_bruto: number
-  /** Informativo: já descontadas do líquido, não entram no custo. */
+  /** 4% do bruto + R$ 1 por venda. Já sai do líquido, não entra no custo. */
   taxas_hotmart: number
   custo_anuncios: number
   taxa_meta: number
@@ -419,6 +419,8 @@ export interface ResumoPerpetuo {
   /** Parte do líquido que veio delas (já em BRL). Hotmart em reais =
    * faturamento_liquido − liquido_internacional. */
   liquido_internacional: number
+  pct_taxa_hotmart: number
+  taxa_hotmart_por_venda: number
   pct_taxa_meta: number
   pct_taxa_empresa: number
   por_categoria: ResumoEtapaPerpetuo[]

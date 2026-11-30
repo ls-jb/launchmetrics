@@ -217,7 +217,7 @@ class ResumoPerpetuo(BaseModel):
     faturamento_liquido: Money
     faturamento_bruto: Money
     taxas_hotmart: Money
-    """Informativo: já descontadas do líquido, não entram no custo."""
+    """4% do bruto + R$ 1 por venda. Já sai do líquido, não entra no custo."""
     custo_anuncios: Money
     taxa_meta: Money
     taxa_empresa: Money
@@ -238,6 +238,8 @@ class ResumoPerpetuo(BaseModel):
     liquido_internacional: Money = Decimal("0")  # type: ignore[assignment]
     """Parte do Faturamento Líquido que veio dessas vendas (em BRL). O
     total em reais do relatório da Hotmart = líquido − essa parte."""
+    pct_taxa_hotmart: Money
+    taxa_hotmart_por_venda: Money
     pct_taxa_meta: Money
     pct_taxa_empresa: Money
     por_categoria: list[ResumoEtapa] = []

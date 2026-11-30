@@ -27,14 +27,17 @@ function brlOuTraco(valor: number | null): string {
   return valor === null ? '—' : formatBRLPreciso(valor)
 }
 
-/** Linha de apoio do Faturamento Líquido quando há venda em dólar/euro:
- * deixa à vista o número que bate com o total em reais da Hotmart. */
+/** Linha de apoio do Faturamento Líquido quando há venda em dólar/euro. */
 function subInternacional(resumo: ResumoPerpetuo): string | undefined {
   const qtd = resumo.vendas_internacionais ?? 0
   if (qtd === 0) return undefined
-  const emReais = resumo.faturamento_liquido - resumo.liquido_internacional
   const vendas = qtd === 1 ? '1 venda internacional' : `${formatNum(qtd)} vendas internacionais`
-  return `Inclui ${formatBRLPreciso(resumo.liquido_internacional)} de ${vendas} · Hotmart em reais: ${formatBRLPreciso(emReais)}`
+  return `Inclui ${vendas}, convertidas pra reais`
+}
+
+/** "4% + R$ 1,00" — vem do backend, igual às outras taxas. */
+function rotuloTaxaHotmart(resumo: ResumoPerpetuo): string {
+  return `${pct(resumo.pct_taxa_hotmart)} + ${formatBRLPreciso(resumo.taxa_hotmart_por_venda)}`
 }
 
 /**
@@ -89,7 +92,7 @@ function BlocosPrincipais({ resumo }: { resumo: ResumoPerpetuo }) {
         valor={formatBRLPreciso(resumo.faturamento_liquido)}
         corValor={VERDE}
         sub={subInternacional(resumo)}
-        dica="O que a Hotmart repassa: já sem a taxa da Hotmart e sem comissão de afiliado. Bate com a Receita Líquida da Hotmart. Vendas em dólar/euro entram convertidas pra reais pelo câmbio da própria Hotmart (no relatório dela ficam fora do total em reais). Reembolsos não entram."
+        dica={`Faturamento Bruto − Taxa Hotmart (${rotuloTaxaHotmart(resumo)} por venda). Comissão de afiliado não é descontada. Vendas em dólar/euro entram convertidas pra reais. Reembolsos não entram.`}
       />
     </div>
   )
@@ -101,7 +104,7 @@ function BlocosCustos({ resumo }: { resumo: ResumoPerpetuo }) {
       <KPICard
         label="Faturamento Bruto"
         valor={formatBRLPreciso(resumo.faturamento_bruto)}
-        dica="O que os clientes pagaram, com os juros do parcelamento."
+        dica="Valor cobrado pelas ofertas, sem os juros do parcelamento (os juros ficam com a Hotmart, não são receita). Bruto − Taxa Hotmart = Faturamento Líquido."
       />
       <KPICard
         label="Custo Total"
@@ -120,10 +123,9 @@ function BlocosCustos({ resumo }: { resumo: ResumoPerpetuo }) {
         dica="Taxa Meta + Taxa Empresa"
       />
       <KPICard
-        label="Taxas Hotmart"
+        label={`Taxa Hotmart (${rotuloTaxaHotmart(resumo)})`}
         valor={formatBRLPreciso(resumo.taxas_hotmart)}
-        corValor="var(--text-dim)"
-        dica="Taxa da Hotmart + comissão de afiliados. Só informativo: já descontadas do Faturamento Líquido."
+        dica={`${pct(resumo.pct_taxa_hotmart)} sobre o Faturamento Bruto + ${formatBRLPreciso(resumo.taxa_hotmart_por_venda)} por venda. Já sai do Faturamento Líquido, por isso não entra no Custo Total.`}
       />
       <KPICard
         label={`Taxa Meta (${pct(resumo.pct_taxa_meta)})`}
@@ -133,7 +135,7 @@ function BlocosCustos({ resumo }: { resumo: ResumoPerpetuo }) {
       <KPICard
         label={`Taxa Empresa (${pct(resumo.pct_taxa_empresa)})`}
         valor={formatBRLPreciso(resumo.taxa_empresa)}
-        dica={`${pct(resumo.pct_taxa_empresa)} sobre o valor das vendas (preço pago pela oferta, sem os juros do parcelamento).`}
+        dica={`${pct(resumo.pct_taxa_empresa)} sobre o Faturamento Bruto.`}
       />
     </div>
   )
@@ -184,7 +186,7 @@ function BlocosEtapas({
             key={`valor-${e.categoria}`}
             label={`Valor ${ROTULO_CATEGORIA_PERPETUO[e.categoria]}`}
             valor={formatBRLPreciso(e.valor)}
-            dica="Faturamento líquido das vendas dessa etapa."
+            dica={`Bruto das vendas dessa etapa − Taxa Hotmart (${rotuloTaxaHotmart(resumo)} por venda).`}
           />
         ))}
       </div>
