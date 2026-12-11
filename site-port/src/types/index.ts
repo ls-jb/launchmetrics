@@ -1,0 +1,393 @@
+export type StatusLancamento =
+  | 'pre_lancamento'
+  | 'captacao'
+  | 'carrinho'
+  | 'encerrado'
+
+export interface Canal {
+  id: string
+  nome: string
+  leads: number
+  investimento: number
+}
+
+export interface MetaContaExtra {
+  ad_account_id: string
+  filtro_nome: string | null
+}
+
+export interface Lancamento {
+  id: string
+  nome: string
+  status: StatusLancamento
+  data_inicio: string | null
+  data_fim: string | null
+  meta_leads: number | null
+  teto_investimento: number | null
+  meta_roas: number | null
+  meta_receita: number | null
+  meta_ad_account_id: string | null
+  meta_filtro_nome: string | null
+  meta_contas_extras: MetaContaExtra[] | null
+  sendflow_release_id: string | null
+  webhook_token: string
+  criado_em: string
+  total_leads: number
+  investimento_total: number
+  receita_total: number
+  cpl: number
+  roas: number
+  canais: Canal[]
+}
+
+export interface SendflowLeads {
+  total: number
+  grupos_count: number
+  release_id: string
+}
+
+export interface NovoLancamentoPayload {
+  nome: string
+  data_inicio?: string | null
+  data_fim?: string | null
+  meta_leads?: number | null
+  teto_investimento?: number | null
+}
+
+export interface LeadsPorUtmContent {
+  utm_content: string
+  quantidade: number
+}
+
+export interface PontoVelocidade {
+  dia: string
+  leads: number
+}
+
+export type Plataforma = 'Hotmart' | 'Guru' | 'PagMe' | 'PagTrust' | 'Manual'
+export type Oferta = 'Principal' | 'Order Bump' | 'Upsell' | 'Downsell'
+export type StatusVenda = 'aprovada' | 'pendente' | 'cancelada' | 'reembolsada'
+export type TipoVenda = 'unica' | 'recorrencia'
+export type MetodoPagamento =
+  | 'cartao'
+  | 'boleto'
+  | 'pix'
+  | 'transferencia'
+  | 'cartao_2x'
+  | 'outro'
+
+export interface Venda {
+  id: string
+  plataforma: Plataforma
+  external_id: string | null
+  produto: string
+  oferta: Oferta | null
+  oferta_nome: string | null
+  oferta_codigo: string | null
+  tipo: TipoVenda
+  recorrencia_seq: number | null
+  assinatura_id: string | null
+  metodo_pagamento: MetodoPagamento | null
+  valor: number
+  status: StatusVenda
+  comprador_nome: string | null
+  comprador_email: string | null
+  data_venda: string
+  criado_em: string
+  forcar_no_dash: boolean
+}
+
+export interface VendaDuplicada {
+  id: string
+  data_venda: string
+  produto: string
+  oferta_nome: string | null
+  oferta_codigo: string | null
+  valor: number
+  status: StatusVenda
+  plataforma: Plataforma
+  comprador_email: string | null
+  comprador_nome: string | null
+  forcar_no_dash: boolean
+}
+
+export interface DuplicadasPaginado {
+  items: VendaDuplicada[]
+  total: number
+  page: number
+  size: number
+}
+
+export type Papel = 'admin' | 'viewer'
+
+export interface Usuario {
+  user_id: string
+  email: string
+  nome: string | null
+  papel: Papel
+  criado_em: string
+}
+
+export interface MeuPerfil {
+  user_id: string
+  email: string
+  nome: string | null
+  papel: Papel
+}
+
+export interface VendaManualCreatePayload {
+  produto: string
+  valor: number
+  metodo_pagamento: MetodoPagamento
+  data_venda: string
+  quantidade?: number
+  comprador_nome?: string | null
+  comprador_email?: string | null
+  oferta?: Oferta | null
+  oferta_nome?: string | null
+  oferta_codigo?: string | null
+  tipo?: TipoVenda
+  recorrencia_seq?: number | null
+  assinatura_id?: string | null
+}
+
+export interface ResumoVendas {
+  receita_total: number
+  quantidade: number
+  ticket_medio: number
+}
+
+export interface PontoReceita {
+  data: string
+  receita: number
+  quantidade: number
+}
+
+export interface ProdutoRanking {
+  produto: string
+  quantidade: number
+  receita: number
+}
+
+export interface OfertaBreakdown {
+  oferta_nome: string | null
+  oferta_codigo: string | null
+  valor_oferta: number
+  quantidade: number
+  receita: number
+  valor_override: number | null
+}
+
+// ============================================================
+// Placar de líderes
+// ============================================================
+export interface PlacarLancamento {
+  id: string
+  nome: string
+  ativo: boolean
+}
+
+export interface PlacarOferta {
+  id: string
+  produto: string
+  oferta: string | null
+  oferta_codigo: string | null
+  valor: number
+}
+
+export interface PlacarVendedor {
+  id: string
+  nome: string
+}
+
+export interface PlacarContagem {
+  vendedor_id: string
+  oferta_id: string
+  quantidade: number
+}
+
+export interface PlacarRankingItem {
+  vendedor_id: string
+  nome: string
+  quantidade_total: number
+  receita_total: number
+}
+
+export interface PlacarTotal {
+  quantidade: number
+  receita: number
+}
+
+export interface PlacarCompleto {
+  lancamento: PlacarLancamento
+  ofertas: PlacarOferta[]
+  vendedores: PlacarVendedor[]
+  ranking: PlacarRankingItem[]
+  contagens: PlacarContagem[]
+  total_real: PlacarTotal
+  total_closers: PlacarTotal
+}
+
+// ============================================================
+// Lançamento Pago
+// ============================================================
+export type CategoriaLancPago =
+  | 'ingresso'
+  | 'order_bump_ingresso'
+  | 'upsell_ingresso'
+  | 'principal'
+  | 'order_bump_principal'
+  | 'upsell'
+  | 'downsell'
+
+export interface LancamentoPago {
+  id: string
+  nome: string
+  ingresso_inicio: string // YYYY-MM-DD
+  ingresso_fim: string
+  principal_inicio: string
+  principal_fim: string
+  investimento: number
+  meta_ad_account_id: string | null
+  meta_filtro_nome: string | null
+  meta_receita: number | null
+  teto_investimento: number | null
+  meta_ingresso_qtd: number | null
+  meta_principal_qtd: number | null
+}
+
+export interface PontoVendaCategoria {
+  dia: string // YYYY-MM-DD
+  categoria: CategoriaLancPago
+  quantidade: number
+  receita: number
+}
+
+export interface OfertaDoDia {
+  produto: string
+  oferta_nome: string | null
+  oferta_codigo: string | null
+  categoria: CategoriaLancPago
+  quantidade: number
+  receita: number
+}
+
+// ============================================================
+// Perpétuos
+// ============================================================
+export type CategoriaPerpetuo =
+  | 'Principal'
+  | 'Order Bump'
+  | 'Upsell'
+  | 'UpUpsell'
+  | 'Downsell'
+  | 'Outros'
+
+export interface Perpetuo {
+  id: string
+  nome: string
+  data_inicio: string // YYYY-MM-DD
+  investimento: number
+  meta_ad_account_id: string | null
+  meta_filtro_nome: string | null
+}
+
+export interface PerpetuoOfertaDetalhe {
+  id: string
+  oferta_codigo: string
+  oferta_nome: string | null
+  categoria: CategoriaPerpetuo
+  quantidade: number
+  receita: number
+  /** Parcela da receita vinda só de vendas plataforma=Hotmart. Usada
+   * pelo front pra aplicar a taxa de 3,99% (que só incide nessas). */
+  receita_hotmart: number
+}
+
+/** Categoria da oferta cadastrada: se null, o backend deriva pelo nome
+ * (heurística). Se setada, sobrescreve. */
+export type CategoriaPerpetuoOpcional = CategoriaPerpetuo | null
+
+export interface PerpetuoAporte {
+  id: string
+  dia: string // YYYY-MM-DD
+  valor: number
+  descricao: string | null
+}
+
+export interface PerpetuoCompleto {
+  perpetuo: Perpetuo
+  inicio: string
+  fim: string
+  ofertas: PerpetuoOfertaDetalhe[]
+  aportes: PerpetuoAporte[]
+  investimento_total: number
+  receita_total: number
+  quantidade_total: number
+}
+
+export interface PontoVendaCategoriaPerp {
+  dia: string
+  categoria: CategoriaPerpetuo
+  quantidade: number
+  receita: number
+}
+
+export interface OfertaDoDiaPerp {
+  produto: string
+  oferta_nome: string | null
+  oferta_codigo: string | null
+  categoria: CategoriaPerpetuo
+  quantidade: number
+  receita: number
+}
+
+export interface PontoInvestimentoDia {
+  dia: string
+  valor: number
+}
+
+export interface OfertaDisponivel {
+  oferta_codigo: string
+  oferta_nome: string | null
+  produto: string | null
+}
+
+export interface LancamentoPagoOferta {
+  id: string
+  produto: string
+  oferta_nome: string | null
+  oferta_codigo: string | null
+  categoria: CategoriaLancPago
+}
+
+export interface LancamentoPagoAjuste {
+  id: string
+  quantidade: number
+  valor: number
+  descricao: string | null
+}
+
+export interface LancamentoPagoOfertaDetalhe {
+  id: string
+  produto: string
+  oferta_nome: string | null
+  oferta_codigo: string | null
+  quantidade: number
+  receita: number
+  quantidade_manual: number
+  receita_manual: number
+  ajustes: LancamentoPagoAjuste[]
+}
+
+export interface LancamentoPagoTotal {
+  categoria: CategoriaLancPago
+  quantidade: number
+  receita: number
+  ofertas: LancamentoPagoOfertaDetalhe[]
+}
+
+export interface LancamentoPagoCompleto {
+  lancamento: LancamentoPago
+  totais_por_categoria: LancamentoPagoTotal[]
+}
