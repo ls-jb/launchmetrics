@@ -7,21 +7,14 @@ batem com os KPIs. A agregação é feita em Python: o volume por perpétuo é
 pequeno (centenas a poucos milhares de linhas).
 
 Origem da venda: vem em `payload_bruto.data.purchase.origin` (`xcod`, `src`,
-`sck`). O `xcod` chega em dois formatos, conforme o rastreamento da página:
-  - JSON (ex. Agenda Cheia): canal (vsrc), código do criativo (co), id do
-    anúncio (vid), página (url) e referenciador (r);
-  - UTMify (ex. Protocolo Antidor): utm_source, utm_campaign, utm_medium
-    (conjunto), utm_content (anúncio) e utm_term (posicionamento), unidos
-    pelo separador SEPARADOR_UTMIFY — campanha/conjunto/anúncio no padrão
-    "nome|id".
+`sck`) e é interpretada por `origem_venda.extrair_origem`, que documenta os
+formatos aceitos (tag LaunchMetrics, UTMify, JSON, querystring, pipe).
 """
-import json
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Literal
-from urllib.parse import parse_qs
 from uuid import UUID
 
 from sqlalchemy import func, or_, select
@@ -29,10 +22,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Perpetuo, PerpetuoOferta, Venda
 from app.services import perpetuo_service
+from app.services.origem_venda import (  # noqa: F401 — reexportados pra quem já importa daqui
+    SEM_ORIGEM,
+    SEPARADOR_UTMIFY,
+    OrigemVenda,
+    _origin_do_payload,
+    extrair_origem,
+)
 from app.services.perpetuo_service import BR_TZ
 
-SEM_ORIGEM = "(sem origem)"
-SEPARADOR_UTMIFY = "hQwK21wXxR"
 DIAS_SEMANA = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
 
 Dimensao = Literal[
@@ -46,20 +44,6 @@ DIMENSOES: tuple[str, ...] = Dimensao.__args__  # type: ignore[attr-defined]
 # ============================================================
 # Estruturas
 # ============================================================
-@dataclass(frozen=True)
-class OrigemVenda:
-    canal: str
-    criativo: str
-    anuncio_id: str
-    pagina: str
-    referencia: str
-    src: str | None
-    sck: str | None
-    campanha: str = SEM_ORIGEM
-    conjunto: str = SEM_ORIGEM
-    posicionamento: str = SEM_ORIGEM
-
-
 @dataclass(frozen=True)
 class OfertaInfo:
     nome: str
@@ -86,86 +70,6 @@ class VendaLuzi:
     comprador_email: str | None
     metodo_pagamento: str | None
     origem: OrigemVenda
-
-
-# ============================================================
-# Origem (xcod / src / sck)
-# ============================================================
-def extrair_origem(origin: dict[str, Any] | None) -> OrigemVenda:
-    """Interpreta `purchase.origin` do payload Hotmart (xcod JSON ou UTMify).
-    Campos ausentes viram SEM_ORIGEM — nunca levanta exceção."""
-    origin = origin if isinstance(origin, dict) else {}
-    src = origin.get("src") or None
-    sck = origin.get("sck") or None
-    xcod_bruto = origin.get("xcod")
-    if isinstance(xcod_bruto, str) and SEPARADOR_UTMIFY in xcod_bruto:
-        return _origem_utmify(xcod_bruto, src, sck)
-    xcod = _parse_xcod(xcod_bruto)
-    co = str(xcod.get("co") or "")
-    criativo, _, anuncio_do_co = co.partition("|")
-    url = str(xcod.get("url") or "").split("?")[0].rstrip("/")
-    return OrigemVenda(
-        canal=_ou_sem_origem(xcod.get("vsrc") or _utm_source_do_sck(sck)),
-        criativo=_ou_sem_origem(criativo),
-        anuncio_id=_ou_sem_origem(xcod.get("vid") or anuncio_do_co),
-        pagina=_ou_sem_origem(url),
-        referencia=_ou_sem_origem(str(xcod.get("r") or "").rstrip("/")),
-        src=src,
-        sck=sck,
-    )
-
-
-def _origem_utmify(xcod: str, src: str | None, sck: str | None) -> OrigemVenda:
-    """xcod = source SEP campanha|id SEP conjunto|id SEP anúncio|id SEP posicionamento."""
-    partes = (xcod.split(SEPARADOR_UTMIFY) + [""] * 5)[:5]
-    fonte, campanha, conjunto, anuncio, posicionamento = (p.strip() for p in partes)
-    anuncio_nome, _, anuncio_id = anuncio.partition("|")
-    return OrigemVenda(
-        canal=_ou_sem_origem(fonte or _utm_source_do_sck(sck)),
-        criativo=_ou_sem_origem(anuncio_nome),
-        anuncio_id=_ou_sem_origem(anuncio_id),
-        pagina=SEM_ORIGEM,
-        referencia=SEM_ORIGEM,
-        src=src,
-        sck=sck,
-        campanha=_ou_sem_origem(campanha.partition("|")[0]),
-        conjunto=_ou_sem_origem(conjunto.partition("|")[0]),
-        posicionamento=_ou_sem_origem(posicionamento),
-    )
-
-
-def _utm_source_do_sck(sck: str | None) -> str | None:
-    """sck às vezes vem como querystring (ex.: 'utm_source=FB')."""
-    if not sck or "utm_source=" not in sck:
-        return None
-    return (parse_qs(sck).get("utm_source") or [None])[0]
-
-
-def _parse_xcod(xcod: Any) -> dict[str, Any]:
-    if isinstance(xcod, dict):
-        return xcod
-    if not isinstance(xcod, str) or not xcod.strip():
-        return {}
-    try:
-        valor = json.loads(xcod)
-    except ValueError:
-        return {}
-    return valor if isinstance(valor, dict) else {}
-
-
-def _origin_do_payload(payload: dict[str, Any] | None) -> dict[str, Any] | None:
-    """`data.purchase.origin` do payload bruto, tolerando chaves ausentes."""
-    atual: Any = payload
-    for chave in ("data", "purchase", "origin"):
-        if not isinstance(atual, dict):
-            return None
-        atual = atual.get(chave)
-    return atual if isinstance(atual, dict) else None
-
-
-def _ou_sem_origem(valor: Any) -> str:
-    texto = str(valor or "").strip()
-    return texto or SEM_ORIGEM
 
 
 # ============================================================
