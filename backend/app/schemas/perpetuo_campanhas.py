@@ -21,8 +21,8 @@ cor (pouco gasto, ou rastreamento incompleto demais pra julgar)."""
 MotivoFora = Literal["codigo_externo", "outro_canal", "sem_origem"]
 
 StatusLinha = Literal["ativa", "desativada"]
-"""Ligada ou desligada no Meta AGORA (não no período). Desativada = pausada,
-arquivada, excluída ou com o pai (campanha/conjunto) desligado."""
+"""Ativa ou não no Meta AGORA (não no período). Desativada = teve gasto no
+período e não está no ar: pausada (por si ou pelo pai), arquivada…"""
 
 FiltroStatus = Literal["todas", "ativas", "desativadas"]
 
@@ -69,7 +69,7 @@ class LinhaCampanha(BaseModel):
     situacao: SituacaoLinha
     expansivel: bool
     status: StatusLinha | None = None
-    """None = o Meta não informou, ou a linha não existe no Meta (só nas vendas)."""
+    """None = o Meta não informou, ou a linha não teve gasto no período (só vendas)."""
 
 
 class LinhaForaCampanha(BaseModel):
@@ -110,7 +110,7 @@ class PainelCampanhas(BaseModel):
     aviso: str | None = None
     """Mensagem pronta quando o Meta não respondeu ou não está configurado."""
     status_ok: bool = False
-    """O Meta informou quem está ligado. False = filtro por status não vale."""
+    """O Meta informou quem está ativo. False = filtro por status não vale."""
     filtro_status: FiltroStatus = "todas"
     """Filtro que foi de fato aplicado. Com "ativas"/"desativadas" a lista e
     o total são só dessas linhas, e `fora` vem vazio."""

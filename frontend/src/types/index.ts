@@ -630,7 +630,7 @@ export type NivelCampanha = 'campanha' | 'conjunto' | 'anuncio'
 export type SituacaoCampanha = 'lucrativa' | 'abaixo' | 'sem_venda' | 'neutra'
 
 export type MotivoForaCampanha = 'codigo_externo' | 'outro_canal' | 'sem_origem'
-/** Ligada ou desligada no Meta agora (não no período). */
+/** Ativa ou não no Meta agora (não no período). Só pra quem teve gasto no período. */
 export type StatusCampanha = 'ativa' | 'desativada'
 export type FiltroStatusCampanha = 'todas' | 'ativas' | 'desativadas'
 
@@ -699,7 +699,7 @@ export interface PainelCampanhas {
   meta_ok: boolean
   /** Mensagem pronta quando o Meta não respondeu ou não está configurado. */
   aviso: string | null
-  /** O Meta informou quem está ligado. false = filtro por status não vale. */
+  /** O Meta informou quem está ativo. false = filtro por status não vale. */
   status_ok: boolean
   /** Filtro que o backend aplicou de fato. Diferente de 'todas', a lista e
    * o total são só dessas linhas e `fora` vem vazio. */

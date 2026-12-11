@@ -52,11 +52,11 @@ const TEXTO_FILTRO: Record<FiltroStatusCampanha, { total: string; vazio: string 
   },
   ativas: {
     total: 'Total das ativas',
-    vazio: 'Nenhuma campanha ativa no Meta teve gasto ou venda no período.',
+    vazio: 'Nenhuma campanha ativa no Meta teve gasto no período.',
   },
   desativadas: {
     total: 'Total das desativadas',
-    vazio: 'Nenhuma campanha desativada no Meta teve gasto ou venda no período.',
+    vazio: 'Nenhuma campanha desativada no Meta teve gasto no período.',
   },
 }
 
@@ -396,8 +396,8 @@ function Seta({ aberta }: { aberta: boolean }) {
   )
 }
 
-/** Ligada ou desligada no Meta agora. Sem status (linha que só existe nas
- * vendas, ou o Meta não informou) não desenha nada. */
+/** Ativa ou não no Meta agora. Sem status (linha sem gasto no período, ou
+ * o Meta não informou) não desenha nada. */
 function PontoStatus({ status }: { status: StatusCampanha | null }) {
   if (!status) return null
   const ligada = status === 'ativa'
@@ -407,8 +407,8 @@ function PontoStatus({ status }: { status: StatusCampanha | null }) {
       aria-label={ligada ? 'Ativa' : 'Desativada'}
       title={
         ligada
-          ? 'Ligada no Meta agora.'
-          : 'Desligada no Meta agora: pausada, arquivada ou com a campanha/conjunto de cima desligado.'
+          ? 'Ativa no Meta agora.'
+          : 'Não está ativa no Meta agora: pausada (ou com a campanha/conjunto de cima pausado), arquivada ou sem veicular.'
       }
       style={pontoStatus(ligada)}
     />

@@ -83,7 +83,7 @@ export function AbaCampanhas({
       <p style={{ ...textoMudoVsl, margin: '0 0 12px' }}>
         O período é o mesmo dos blocos do topo.
         {painel && painel.filtro_status !== 'todas' &&
-          ` Mostrando só as campanhas ${painel.filtro_status} no Meta agora: o total da tabela soma só elas, os blocos do topo continuam com tudo.`}
+          ` Mostrando só as campanhas ${painel.filtro_status} no Meta agora, entre as que gastaram no período: o total da tabela soma só elas, os blocos do topo continuam com tudo.`}
       </p>
 
       {erro && (
@@ -114,7 +114,7 @@ export function AbaCampanhas({
   )
 }
 
-/** Todas / Ativas / Desativadas: quem está ligado no Meta AGORA. Sem essa
+/** Todas / Ativas / Desativadas: quem está ativo no Meta AGORA. Sem essa
  * informação do Meta (`disponivel` false) só "Todas" funciona. */
 function FiltroStatus({
   valor,
@@ -140,8 +140,8 @@ function FiltroStatus({
               onClick={() => onMudar(f)}
               title={
                 travado
-                  ? 'O Meta não informou quais campanhas estão ligadas.'
-                  : 'Ligadas ou desligadas no Meta agora (não no período).'
+                  ? 'O Meta não informou quais campanhas estão ativas.'
+                  : 'Ativas ou não no Meta agora (não no período). Vale pra quem teve gasto no período.'
               }
               style={estiloAtalhoFiltro(f === valor, travado)}
             >
@@ -172,7 +172,7 @@ function Avisos({
       {painel.aviso && <div style={{ ...avisoAtencao, marginBottom: 12 }}>{painel.aviso}</div>}
       {filtroIgnorado && (
         <div style={{ ...avisoAtencao, marginBottom: 12 }}>
-          O Meta não informou quais campanhas estão ligadas agora. Mostrando todas.
+          O Meta não informou quais campanhas estão ativas agora. Mostrando todas.
         </div>
       )}
       {!c.confiavel && (
@@ -217,11 +217,11 @@ function Legenda({ painel }: { painel: PainelCampanhas }) {
         <>
           <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <span aria-hidden style={pontoStatus(true)} />
-            Ligada no Meta agora
+            Ativa no Meta agora
           </span>
           <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <span aria-hidden style={pontoStatus(false)} />
-            Desligada
+            Desativada
           </span>
         </>
       )}

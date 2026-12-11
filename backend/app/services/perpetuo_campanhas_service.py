@@ -18,8 +18,10 @@ Regras:
   verde vale — o resto seria julgar campanha com venda faltando.
 - Se o Meta falhar (ou faltar token/conta), o painel sai assim mesmo, só
   com as vendas, sem cor nenhuma, e leva um aviso.
-- Ativa / desativada: o estado de AGORA no Meta (`effective_status`), não o
-  do período. Com o filtro, a lista e o total são só das linhas dele.
+- Ativa / desativada: o estado de AGORA no Meta, não o do período, e só de
+  quem teve gasto no período (vem do mesmo relatório). Ativa = está no ar;
+  desativada = pausada, arquivada ou sem veicular. Com o filtro, a lista e
+  o total são só das linhas dele.
 
 O miolo é de funções puras (sem banco nem rede) — ver os testes.
 """
@@ -79,7 +81,7 @@ CHAVE_NAO_IDENTIFICADO = "nao-identificado"
 CHAVE_TOTAL = "total"
 RETICENCIAS = "…"
 PREFIXO_CACHE = "meta:insights:v1:"
-PREFIXO_CACHE_STATUS = "meta:status:v1:"
+PREFIXO_CACHE_ATIVOS = "meta:ativos:v1:"
 TTL_STATUS = timedelta(minutes=10)
 """Ligar/desligar muda a qualquer hora: o status não fica guardado mais que isso."""
 _STATUS_DO_FILTRO: dict[str, StatusLinha] = {"ativas": "ativa", "desativadas": "desativada"}
@@ -238,17 +240,17 @@ def classificar(
 
 
 def status_da_linha(
-    id_: str | None, no_meta: bool, status: dict[str, str] | None
+    id_: str | None, no_meta: bool, ativos: set[str] | None
 ) -> StatusLinha | None:
-    """Ligada ou desligada no Meta. None = o Meta não informou (`status`
-    None) ou a linha não é um item do Meta. Quem gastou no período e o Meta
-    não lista mais foi arquivado ou excluído: desativada."""
-    if status is None or not id_:
+    """Ativa ou desativada no Meta agora. `ativos` = ids ativos entre os que
+    rodaram no período; None = o Meta não informou. Quem gastou no período
+    e não está entre eles é desativada. Linha sem gasto no período (só
+    vendas) fica sem status: o relatório não diz nada dela."""
+    if ativos is None or not id_:
         return None
-    bruto = status.get(id_)
-    if bruto is None:
-        return "desativada" if no_meta else None
-    return "ativa" if meta_ads_service.esta_ligado(bruto) else "desativada"
+    if id_ in ativos:
+        return "ativa"
+    return "desativada" if no_meta else None
 
 
 def _taxas_do_meta(meta: LinhaInsight) -> dict[str, Decimal | None]:
@@ -355,7 +357,7 @@ def montar_linhas(
     grupos: dict[str, list[VendaCampanha]],
     nivel: NivelCampanha,
     ref: Referencia,
-    status: dict[str, str] | None = None,
+    ativos: set[str] | None = None,
 ) -> list[LinhaCampanha]:
     """Uma linha por item do Meta + uma por grupo de vendas que o Meta não
     devolveu (gasto zero). Maior gasto primeiro."""
@@ -382,7 +384,7 @@ def montar_linhas(
         )
     ordenadas = sorted(linhas, key=lambda l: (-l.gasto, -l.vendas_total, l.nome))
     return [
-        l.model_copy(update={"status": status_da_linha(l.id, l.no_meta, status)})
+        l.model_copy(update={"status": status_da_linha(l.id, l.no_meta, ativos)})
         for l in ordenadas
     ]
 
@@ -472,18 +474,18 @@ def montar_painel(
     escopo: list[VendaCampanha],
     ref_global: Referencia,
     aviso: str | None = None,
-    status: dict[str, str] | None = None,
+    ativos: set[str] | None = None,
     filtro: FiltroStatus = "todas",
 ) -> PainelCampanhas:
-    """`escopo` = vendas do perpétuo (nível campanha) ou do pai aberto. `status` =
-    {id: effective_status} do Meta; None = não informado, e o filtro não vale."""
+    """`escopo` = vendas do perpétuo (nível campanha) ou do pai aberto. `ativos` =
+    ids ativos agora no Meta; None = não informado, e o filtro não vale."""
     topo = nivel == "campanha"
     grupos, sem = agrupar(escopo, nivel, montar_indice(insights, escopo, nivel))
     cob = cobertura(len(escopo), _identificadas(escopo) if topo else len(escopo) - len(sem))
     ref = ref_global.do_escopo(cob.confiavel, tem_gasto=aviso is None)
-    linhas = montar_linhas(insights, grupos, nivel, ref, status)
+    linhas = montar_linhas(insights, grupos, nivel, ref, ativos)
     tem_meta = bool(insights)  # sem nada do Meta o total mostra traço, não R$ 0,00
-    filtro = filtro if status is not None else "todas"
+    filtro = filtro if ativos is not None else "todas"
     if filtro != "todas":
         linhas, insights, escopo = _recorte(linhas, insights, grupos, filtro)
         sem = []  # venda fora das campanhas não tem status: sai da lista e do total
@@ -501,7 +503,7 @@ def montar_painel(
         cpa_medio=ref.cpa_medio,
         meta_ok=aviso is None,
         aviso=aviso,
-        status_ok=status is not None,
+        status_ok=ativos is not None,
         filtro_status=filtro,
     )
 
@@ -581,26 +583,35 @@ class FonteMeta:
         await cache_externo.gravar(self.db, novos, ttl_janela(self.fim))
         return [linha for bloco in (*em_cache.values(), *novos.values()) for linha in bloco]
 
-    async def status(self, nivel: NivelCampanha, pais: list[str]) -> dict[str, str] | None:
-        """{id: effective_status} dos itens do nível: campanhas das contas do
-        perpétuo, ou filhos do pai aberto. None = o Meta não informou (fora
-        do ar, pai que não é id do Meta, erro): as linhas ficam sem status."""
+    async def ativos(self, nivel: NivelCampanha, pais: list[str]) -> set[str] | None:
+        """Ids do nível que rodaram no período e estão ativos agora no Meta
+        (campanhas das contas do perpétuo, ou filhos do pai aberto). None =
+        o Meta não informou (fora do ar, pai que não é id do Meta, erro): as
+        linhas ficam sem status."""
         if self.aviso or any(not pai.isdigit() for pai in pais):
             return None
-        donos = [pais[-1]] if pais else sorted({conta for conta, _ in self.pares})
         nivel_meta = _NIVEL_META[nivel]
-        chaves = {f"{PREFIXO_CACHE_STATUS}{nivel_meta}|{dono}": dono for dono in donos}
+        campanha_id = pais[0] if pais else None
+        conjunto_id = pais[1] if len(pais) > 1 else None
+        sufixo = "|".join([self.inicio.isoformat(), self.fim.isoformat(), nivel_meta, *pais])
+        contas = sorted({conta for conta, _ in self.pares})
+        chaves = {f"{PREFIXO_CACHE_ATIVOS}{conta}|{sufixo}": conta for conta in contas}
         em_cache = await cache_externo.ler(self.db, list(chaves))
-        faltando = [(chave, dono) for chave, dono in chaves.items() if chave not in em_cache]
+        faltando = [(chave, conta) for chave, conta in chaves.items() if chave not in em_cache]
         try:
             respostas = await asyncio.gather(
-                *(meta_ads_service.puxar_status(dono, nivel_meta) for _, dono in faltando)
+                *(
+                    meta_ads_service.puxar_ids_ativos(
+                        conta, self.inicio, self.fim, nivel_meta, campanha_id, conjunto_id
+                    )
+                    for _, conta in faltando
+                )
             )
         except MetaAdsErro:
             return None
         novos = {chave: resposta for (chave, _), resposta in zip(faltando, respostas)}
         await cache_externo.gravar(self.db, novos, TTL_STATUS)
-        return {id_: s for mapa in (*em_cache.values(), *novos.values()) for id_, s in mapa.items()}
+        return {id_ for bloco in (*em_cache.values(), *novos.values()) for id_ in bloco}
 
     def _chave(self, par: tuple[str, str | None], nivel_meta: NivelMeta, pais: list[str]) -> str:
         conta, filtro = par
@@ -678,5 +689,5 @@ async def painel_campanhas(
     insights = await fonte.insights(nivel, pais)
     if ref is None:
         ref = referencia(vendas, insights)
-    ligados = await fonte.status(nivel, pais)
-    return montar_painel(inicio, fim, nivel, insights, escopo, ref, fonte.aviso, ligados, status)
+    ativos = await fonte.ativos(nivel, pais)
+    return montar_painel(inicio, fim, nivel, insights, escopo, ref, fonte.aviso, ativos, status)

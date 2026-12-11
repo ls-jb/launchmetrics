@@ -218,6 +218,11 @@ def normalizar_insight(bruta: dict[str, Any], nivel: NivelMeta) -> LinhaInsight 
     )
 
 
+STATUS_ATIVO = ("ACTIVE",)
+"""`effective_status` de quem está no ar agora. Pausado (por si ou pelo pai),
+arquivado, excluído, em análise ou com problema de entrega ficam de fora."""
+
+
 def _params_insights(
     token: str,
     inicio: date,
@@ -225,19 +230,26 @@ def _params_insights(
     nivel: NivelMeta,
     campanha_id: str | None,
     conjunto_id: str | None,
+    so_ativos: bool = False,
 ) -> dict[str, str]:
+    """`so_ativos` = relatório mínimo, só dos itens ativos agora no Meta."""
+    campos = f"{nivel}_id,spend" if so_ativos else f"{_CAMPOS_NIVEL[nivel]},{_CAMPOS_METRICAS}"
     params = {
         "level": nivel,
-        "fields": f"{_CAMPOS_NIVEL[nivel]},{_CAMPOS_METRICAS}",
+        "fields": campos,
         "time_range": json.dumps({"since": inicio.isoformat(), "until": fim.isoformat()}),
         "limit": "500",
         "access_token": token,
     }
-    filtros = [
+    filtros: list[dict[str, Any]] = [
         {"field": campo, "operator": "IN", "value": [valor]}
         for campo, valor in (("campaign.id", campanha_id), ("adset.id", conjunto_id))
         if valor
     ]
+    if so_ativos:
+        filtros.append(
+            {"field": f"{nivel}.effective_status", "operator": "IN", "value": list(STATUS_ATIVO)}
+        )
     if filtros:
         params["filtering"] = json.dumps(filtros)
     return params
@@ -313,35 +325,31 @@ async def puxar_insights(
 
 
 # ============================================================
-# Ligado / desligado (filtro "ativas e desativadas" da aba "Campanhas")
+# Ativo agora (filtro "ativas e desativadas" da aba "Campanhas")
 # ============================================================
-_ARESTA_STATUS: dict[str, str] = {"campaign": "campaigns", "adset": "adsets", "ad": "ads"}
-
-STATUS_DESLIGADO = frozenset({"PAUSED", "CAMPAIGN_PAUSED", "ADSET_PAUSED", "ARCHIVED", "DELETED"})
-"""`effective_status` de quem está desligado — por si ou porque o pai
-(campanha ou conjunto) está. Os demais (ACTIVE, em análise, com problema de
-entrega…) contam como ligado: o botão está ligado no gerenciador."""
-
-
-def esta_ligado(effective_status: str) -> bool:
-    return effective_status.strip().upper() not in STATUS_DESLIGADO
-
-
-async def puxar_status(dono: str, nivel: NivelMeta) -> dict[str, str]:
+async def puxar_ids_ativos(
+    ad_account_id: str,
+    inicio: date,
+    fim: date,
+    nivel: NivelMeta = "campaign",
+    campanha_id: str | None = None,
+    conjunto_id: str | None = None,
+) -> list[str]:
     """
-    {id: effective_status} dos itens de `nivel` que pertencem a `dono`: a
-    conta de anúncios (campanhas), a campanha (conjuntos) ou o conjunto
-    (anúncios). É o estado de AGORA, não o do período.
+    Ids dos itens de `nivel` que rodaram em [inicio, fim] e estão ATIVOS
+    AGORA no Meta (`STATUS_ATIVO` — o estado atual, não o do período). Quem
+    aparece em `puxar_insights` e não está aqui não está no ar: pausado,
+    arquivado, em análise…
 
-    Arquivados e excluídos não vêm (o Meta não lista por padrão). Falha vira
+    Sai do relatório de insights com filtro de status, e não da listagem
+    `/campaigns`: com o token do dash o Meta recusa a listagem
+    ("(#200) Provide valid app ID") e libera o relatório. Falha vira
     `MetaAdsErro`, como em `puxar_insights`.
     """
     token = _token_obrigatorio()
-    alvo = _act(dono) if nivel == "campaign" else dono
-    params = {"fields": "id,effective_status", "limit": "500", "access_token": token}
-    linhas = await _baixar_paginas(f"{BASE_URL}/{alvo}/{_ARESTA_STATUS[nivel]}", params)
-    return {
-        str(l["id"]): str(l["effective_status"])
-        for l in linhas
-        if l.get("id") and l.get("effective_status")
-    }
+    if fim < inicio:
+        return []
+    params = _params_insights(token, inicio, fim, nivel, campanha_id, conjunto_id, so_ativos=True)
+    linhas = await _baixar_paginas(f"{BASE_URL}/{_act(ad_account_id)}/insights", params)
+    campo = f"{nivel}_id"
+    return sorted({str(l[campo]) for l in linhas if l.get(campo)})

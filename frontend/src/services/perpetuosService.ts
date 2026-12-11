@@ -185,7 +185,7 @@ export const perpetuosService = {
   /** Aba Campanhas: gasto do Meta × vendas do nosso rastreamento. Sem
    * `pais` = as campanhas; com a campanha = os conjuntos dela; com campanha
    * e conjunto = os anúncios. Os pais são a `chave` da linha aberta.
-   * `status` deixa só as linhas ligadas (ou desligadas) no Meta agora. */
+   * `status` deixa só as linhas ativas (ou desativadas) no Meta agora. */
   campanhas: (
     perpetuoId: string,
     inicio?: string,
