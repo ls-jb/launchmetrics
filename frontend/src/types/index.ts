@@ -619,6 +619,83 @@ export interface VslAnalise {
   janelas: VslAnaliseJanela[]
 }
 
+// ============================================================
+// Perpétuo — aba Campanhas (gasto do Meta × vendas do nosso rastreamento)
+// ============================================================
+export type NivelCampanha = 'campanha' | 'conjunto' | 'anuncio'
+
+/** Cor da linha, decidida no backend: lucrativa = verde (ROAS ≥ 1); abaixo =
+ * âmbar (vendeu, ROAS < 1); sem_venda = vermelho (gastou um CPA médio e não
+ * vendeu); neutra = sem cor. */
+export type SituacaoCampanha = 'lucrativa' | 'abaixo' | 'sem_venda' | 'neutra'
+
+export type MotivoForaCampanha = 'codigo_externo' | 'outro_canal' | 'sem_origem'
+
+export interface LinhaCampanha {
+  /** Identifica a linha pra abrir os filhos (id do Meta ou `nome:<nome>`). */
+  chave: string
+  id: string | null
+  nome: string
+  /** O Meta devolveu essa linha no período. false = só apareceu nas vendas. */
+  no_meta: boolean
+  /** Canal mais comum das vendas — só nas linhas que o Meta não devolveu. */
+  canal: string | null
+  /** Valor puro do Meta, igual ao gerenciador (sem os 12,5%). */
+  gasto: number
+  impressoes: number
+  cliques: number
+  visualizacoes_pagina: number
+  checkouts: number
+  compras_meta: number
+  cpc: number | null
+  /** 0–1 */
+  ctr: number | null
+  /** 0–1 */
+  connect_rate: number | null
+  custo_por_checkout: number | null
+  vendas_front: number
+  vendas_total: number
+  faturamento_bruto: number
+  faturamento_liquido: number
+  cpa: number | null
+  roas: number | null
+  situacao: SituacaoCampanha
+  expansivel: boolean
+}
+
+export interface LinhaForaCampanha {
+  motivo: MotivoForaCampanha
+  rotulo: string
+  vendas_front: number
+  vendas_total: number
+  faturamento_bruto: number
+  faturamento_liquido: number
+}
+
+export interface CoberturaCampanhas {
+  vendas_total: number
+  vendas_identificadas: number
+  /** 0–1 */
+  pct: number
+  /** false = rastreamento incompleto: só o verde é pintado. */
+  confiavel: boolean
+}
+
+export interface PainelCampanhas {
+  inicio: string
+  fim: string
+  nivel: NivelCampanha
+  linhas: LinhaCampanha[]
+  total: LinhaCampanha
+  fora: LinhaForaCampanha[]
+  cobertura: CoberturaCampanhas
+  /** CPA do perpétuo no período — a régua do vermelho. */
+  cpa_medio: number | null
+  meta_ok: boolean
+  /** Mensagem pronta quando o Meta não respondeu ou não está configurado. */
+  aviso: string | null
+}
+
 export interface LancamentoPagoOferta {
   id: string
   produto: string

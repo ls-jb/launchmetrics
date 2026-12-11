@@ -4,6 +4,9 @@ Cache das respostas da API de Analytics da VTurb.
 Cada linha guarda a resposta bruta de uma consulta (chave = caminho +
 corpo da requisição) até `expira_em`. Linhas vencidas são ignoradas na
 leitura e apagadas pelo cron diário.
+
+A tabela é genérica: `services/cache_externo.py` guarda aqui também os
+insights do Meta (chaves com prefixo `meta:`).
 """
 from datetime import datetime
 from typing import Any

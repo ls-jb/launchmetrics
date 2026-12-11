@@ -51,7 +51,7 @@ def _centavos(valor: Decimal) -> Decimal:
     return valor.quantize(_CENTAVO, rounding=ROUND_HALF_UP)
 
 
-def _dividir(numerador: Decimal, denominador: Decimal | int) -> Decimal | None:
+def dividir(numerador: Decimal, denominador: Decimal | int) -> Decimal | None:
     """Divisão que devolve None quando não dá pra calcular (custo ou vendas 0)."""
     if not denominador:
         return None
@@ -62,16 +62,21 @@ def _somar(ofertas: Iterable[OfertaDetalhe], campo: str) -> Decimal:
     return sum((Decimal(getattr(o, campo)) for o in ofertas), _ZERO)
 
 
-def _taxa_hotmart(bruto: Decimal, vendas: int) -> Decimal:
+def calcular_taxa_hotmart(bruto: Decimal, vendas: int) -> Decimal:
     """4% do bruto (arredondado no total, como a planilha) + R$ 1 por venda."""
     return _centavos(bruto * TAXA_HOTMART_PCT) + TAXA_HOTMART_FIXA * vendas
+
+
+def custo_de_midia(custo_anuncios: Decimal) -> Decimal:
+    """Anúncios + Taxa Meta — a base de custo do ROAS e do CPA."""
+    return custo_anuncios + _centavos(custo_anuncios * TAXA_META)
 
 
 def _liquido(ofertas: list[OfertaDetalhe]) -> tuple[Decimal, Decimal, int]:
     """(bruto, taxa Hotmart, qtd de vendas) de um grupo de ofertas."""
     bruto = _somar(ofertas, "valor_vendas")
     vendas = sum(o.quantidade for o in ofertas)
-    return bruto, _taxa_hotmart(bruto, vendas), vendas
+    return bruto, calcular_taxa_hotmart(bruto, vendas), vendas
 
 
 def _por_categoria(ofertas: list[OfertaDetalhe]) -> list[ResumoEtapa]:
@@ -122,9 +127,9 @@ def montar_resumo(
         impostos_totais=taxa_meta + taxa_empresa,
         custo_total=custo_total,
         resultado=liquido - custo_total,
-        roas=_dividir(liquido, custo_midia),
-        cpa=_dividir(custo_midia, vendas_front),
-        ticket_medio=_dividir(liquido, vendas_front),
+        roas=dividir(liquido, custo_midia),
+        cpa=dividir(custo_midia, vendas_front),
+        ticket_medio=dividir(liquido, vendas_front),
         vendas_front=vendas_front,
         vendas_total=vendas_total,
         vendas_internacionais=sum(o.quantidade_internacional for o in ativas),

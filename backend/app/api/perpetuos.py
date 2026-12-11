@@ -24,6 +24,7 @@ from app.schemas.perpetuo import (
     PontoVendaCategoria,
     ReenvioPlanilhaResponse,
 )
+from app.schemas.perpetuo_campanhas import NivelCampanha, PainelCampanhas
 from app.schemas.perpetuo_vturb import (
     CategoriaVsl,
     VslAnalise,
@@ -34,6 +35,7 @@ from app.schemas.perpetuo_vturb import (
     VturbPlayerResponse,
     VturbPlayerUpdate,
 )
+from app.services import perpetuo_campanhas_service as campanhas_svc
 from app.services import perpetuo_service as svc
 from app.services import perpetuo_vturb_service as vsl_svc
 from app.services import planilha_perpetuo_service as planilha_svc
@@ -320,6 +322,35 @@ def _erro_vturb(e: VturbErro) -> HTTPException:
     """Sem chave → 503; VTurb fora/recusando → 502. Mensagem já em português."""
     codigo = 503 if isinstance(e, VturbNaoConfigurada) else 502
     return HTTPException(status_code=codigo, detail=str(e))
+
+
+# ============================================================
+# Campanhas (Meta × vendas do nosso rastreamento)
+# ============================================================
+@router.get("/{perpetuo_id}/campanhas", response_model=PainelCampanhas)
+async def painel_campanhas(
+    perpetuo_id: UUID,
+    nivel: NivelCampanha = Query(default="campanha"),
+    campanha: str | None = Query(default=None),
+    conjunto: str | None = Query(default=None),
+    inicio: date | None = Query(default=None),
+    fim: date | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    _: dict = Depends(verify_token),
+):
+    """Gasto do Meta por campanha (ou pelos conjuntos/anúncios de um pai:
+    `nivel` + `campanha`/`conjunto` = chave da linha aberta) cruzado com as
+    vendas que o nosso rastreamento atribuiu. Se o Meta falhar, responde só
+    com as vendas e um aviso."""
+    try:
+        painel = await campanhas_svc.painel_campanhas(
+            db, perpetuo_id, inicio, fim, nivel, campanha, conjunto
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if painel is None:
+        raise HTTPException(status_code=404, detail="Perpétuo não encontrado.")
+    return painel
 
 
 @router.get("/_meta/vturb-players", response_model=list[VturbPlayerDisponivel])

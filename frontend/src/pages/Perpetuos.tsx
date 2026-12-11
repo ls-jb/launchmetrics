@@ -10,12 +10,15 @@ import {
   useState,
 } from 'react'
 
+import { AbaCampanhas } from '@/components/shared/AbaCampanhas'
+import { AbasPerpetuo } from '@/components/shared/AbasPerpetuo'
 import { BlocosResumoPerpetuo } from '@/components/shared/BlocosResumoPerpetuo'
 import { BotaoAtualizar } from '@/components/shared/BotaoAtualizar'
 import { FiltroData } from '@/components/shared/FiltroData'
 import { GraficoPerpetuoDia } from '@/components/shared/GraficoPerpetuoDia'
 import { Modal } from '@/components/shared/Modal'
 import { SecaoVsl } from '@/components/shared/SecaoVsl'
+import { useAbasPerpetuo } from '@/hooks/useAbasPerpetuo'
 import { useAutoRefresh } from '@/hooks/useAutoRefresh'
 import {
   COR_CATEGORIA_PERPETUO,
@@ -210,6 +213,9 @@ function DetalhePerpetuo({
   const filtroCategorias = categoriasKPI ? [...categoriasKPI].sort().join(',') : null
 
   const [atualizadoEm, setAtualizadoEm] = useState<Date | null>(null)
+
+  // Abas abaixo dos blocos do topo (Ofertas · VSLs · Campanhas)
+  const { aba, mudarAba, vslOculta, ocultarVsl, mostrarVsl } = useAbasPerpetuo()
 
   // Trocando o período rápido, uma resposta antiga pode chegar depois da
   // nova — só a requisição mais recente pode gravar no state.
@@ -565,68 +571,88 @@ function DetalhePerpetuo({
         <BlocosResumoPerpetuo resumo={completo.resumo} ofertas={completo.ofertas} />
       )}
 
-      {/* Lista de ofertas */}
-      <h3 style={tituloSecao}>Ofertas</h3>
-      {completo.ofertas.length === 0 ? (
-        <CardVazio
-          titulo="Nenhuma oferta cadastrada"
-          mensagem={
-            isAdmin
-              ? 'Clique em "+ Oferta" pra adicionar. Cada oferta casa com vendas.oferta_codigo.'
-              : 'Peça a um admin pra cadastrar ofertas.'
-          }
-        />
-      ) : (
-        /* Filtra pelos mesmos catsAtivas dos KPIs — assim quando o
-           usuário marca só "Principal", só os cards Principal aparecem.
-           Ocultas saem só da tela: os KPIs acima continuam somando. */
-        <ListaOfertas
-          ofertas={ofertasAtivas}
-          mostrarOcultas={mostrarOcultas}
-          onAlternarOcultas={() => setMostrarOcultas((v) => !v)}
-          renderCard={(o) => (
-            <CardOferta
-              key={o.id}
-              detalhe={o}
-              isAdmin={isAdmin}
-              onRemover={removerOferta}
-              onAlterarCategoria={alterarCategoriaOferta}
-              onEditar={setOfertaEditando}
+      {/* Abas: os blocos acima valem pra todas; daqui pra baixo muda */}
+      <AbasPerpetuo
+        aba={aba}
+        onMudar={mudarAba}
+        vslOculta={vslOculta}
+        onMostrarVsl={mostrarVsl}
+      />
+
+      {aba === 'ofertas' && (
+        <>
+          {/* Lista de ofertas */}
+          {completo.ofertas.length === 0 ? (
+            <CardVazio
+              titulo="Nenhuma oferta cadastrada"
+              mensagem={
+                isAdmin
+                  ? 'Clique em "+ Oferta" pra adicionar. Cada oferta casa com vendas.oferta_codigo.'
+                  : 'Peça a um admin pra cadastrar ofertas.'
+              }
+            />
+          ) : (
+            /* Filtra pelos mesmos catsAtivas dos KPIs — assim quando o
+               usuário marca só "Principal", só os cards Principal aparecem.
+               Ocultas saem só da tela: os KPIs acima continuam somando. */
+            <ListaOfertas
+              ofertas={ofertasAtivas}
+              mostrarOcultas={mostrarOcultas}
+              onAlternarOcultas={() => setMostrarOcultas((v) => !v)}
+              renderCard={(o) => (
+                <CardOferta
+                  key={o.id}
+                  detalhe={o}
+                  isAdmin={isAdmin}
+                  onRemover={removerOferta}
+                  onAlterarCategoria={alterarCategoriaOferta}
+                  onEditar={setOfertaEditando}
+                />
+              )}
             />
           )}
+
+          {/* Gráfico diário */}
+          <h3 style={tituloSecao}>Vendas por dia × categoria</h3>
+          <div style={{ marginBottom: '1.5rem' }}>
+            <GraficoPerpetuoDia
+              vendas={vendasDia}
+              investimento={investDia}
+              onClickDia={async (dia) => {
+                setDiaDetalhe(dia)
+                setOfertasDoDia(null)
+                setErroDia('')
+                try {
+                  const ofertas = await perpetuosService.vendasDoDia(perpetuoId, dia)
+                  setOfertasDoDia(ofertas)
+                } catch (e) {
+                  setErroDia(extrairErro(e))
+                  setOfertasDoDia([])
+                }
+              }}
+            />
+          </div>
+        </>
+      )}
+
+      {/* VSLs (VTurb) — mesmo período já resolvido pelo backend; recarrega
+          junto com a página (filtro, botão Atualizar, novo aporte…). Só
+          monta com a aba aberta: fora dela não há chamada à VTurb. */}
+      {aba === 'vsls' && (
+        <SecaoVsl
+          perpetuoId={perpetuoId}
+          inicio={completo.inicio}
+          fim={completo.fim}
+          isAdmin={isAdmin}
+          recarga={completo}
+          onOcultar={ocultarVsl}
         />
       )}
 
-      {/* Gráfico diário */}
-      <h3 style={tituloSecao}>Vendas por dia × categoria</h3>
-      <div style={{ marginBottom: '1.5rem' }}>
-        <GraficoPerpetuoDia
-          vendas={vendasDia}
-          investimento={investDia}
-          onClickDia={async (dia) => {
-            setDiaDetalhe(dia)
-            setOfertasDoDia(null)
-            setErroDia('')
-            try {
-              const ofertas = await perpetuosService.vendasDoDia(perpetuoId, dia)
-              setOfertasDoDia(ofertas)
-            } catch (e) {
-              setErroDia(extrairErro(e))
-              setOfertasDoDia([])
-            }
-          }}
-        />
-      </div>
-
-      {/* VSLs (VTurb) — mesmo período já resolvido pelo backend; recarrega
-          junto com a página (filtro, botão Atualizar, novo aporte…) */}
-      <SecaoVsl
-        perpetuoId={perpetuoId}
-        inicio={completo.inicio}
-        fim={completo.fim}
-        isAdmin={isAdmin}
-        recarga={completo}
-      />
+      {/* Campanhas (Meta × vendas do nosso rastreamento) — mesmo período */}
+      {aba === 'campanhas' && (
+        <AbaCampanhas perpetuoId={perpetuoId} inicio={completo.inicio} fim={completo.fim} />
+      )}
 
       <Modal
         aberto={modalOferta}

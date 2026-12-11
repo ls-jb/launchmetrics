@@ -32,7 +32,7 @@ import {
   tituloSecaoVsl,
 } from './vslEstilos'
 
-/** Seção "VSLs (VTurb)" do detalhe do perpétuo: métricas das VSLs da
+/** Aba "VSLs" do detalhe do perpétuo: métricas das VSLs da
  * categoria escolhida no mesmo período do resto da tela. Todos os números
  * (inclusive taxas e cruzamento com vendas reais) vêm prontos do backend. */
 export function SecaoVsl({
@@ -41,6 +41,7 @@ export function SecaoVsl({
   fim,
   isAdmin,
   recarga,
+  onOcultar,
 }: {
   perpetuoId: string
   inicio?: string
@@ -48,6 +49,8 @@ export function SecaoVsl({
   isAdmin: boolean
   /** Muda quando a página recarrega (botão Atualizar, novo aporte…). */
   recarga?: unknown
+  /** Tira a aba de VSLs da tela (quem não usa VSL). Sem ela, não há botão. */
+  onOcultar?: () => void
 }) {
   const [categoria, setCategoria] = useState<CategoriaVsl | undefined>(undefined)
   const [painel, setPainel] = useState<VslPainel | null>(null)
@@ -95,11 +98,23 @@ export function SecaoVsl({
           </button>
         ))}
         {carregando && painel && <span style={{ fontSize: 12, color: 'var(--text-faint)' }}>Atualizando…</span>}
-        {isAdmin && painel?.configurado && (
-          <button type="button" onClick={() => setModalAberto(true)} style={{ ...botaoSecundarioVsl, marginLeft: 'auto' }}>
-            Gerenciar VSLs
-          </button>
-        )}
+        <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+          {onOcultar && (
+            <button
+              type="button"
+              onClick={onOcultar}
+              style={botaoSecundarioVsl}
+              title='Tira a aba de VSLs da tela neste navegador. Pra trazer de volta, clique em "+ VSLs" na barra de abas.'
+            >
+              Ocultar esta aba
+            </button>
+          )}
+          {isAdmin && painel?.configurado && (
+            <button type="button" onClick={() => setModalAberto(true)} style={botaoSecundarioVsl}>
+              Gerenciar VSLs
+            </button>
+          )}
+        </span>
       </div>
 
       {erro && (

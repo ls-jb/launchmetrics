@@ -15,14 +15,21 @@ Endpoint usado:
 Retorna 1 entrada por (dia × campanha). Como a Meta não permite filtrar
 campanha por substring no nome via API REST direto, pegamos tudo e
 filtramos localmente em Python (mesmo padrão do MCP).
+
+Além do gasto por dia (sync dos aportes), `puxar_insights` traz as métricas
+somadas no período por campanha, conjunto ou anúncio — é o que alimenta a
+aba "Campanhas" do perpétuo.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+from typing import Any, Literal
 
 import httpx
 
@@ -114,3 +121,187 @@ async def puxar_gasto_por_dia(
         return {}
 
     return dict(agregado)
+
+
+# ============================================================
+# Insights por campanha / conjunto / anúncio (aba "Campanhas")
+# ============================================================
+NivelMeta = Literal["campaign", "adset", "ad"]
+
+_CAMPOS_NIVEL: dict[str, str] = {
+    "campaign": "campaign_id,campaign_name",
+    "adset": "campaign_id,campaign_name,adset_id,adset_name",
+    "ad": "campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name",
+}
+_CAMPOS_METRICAS = "spend,impressions,inline_link_clicks,actions"
+
+# O Meta devolve a mesma ação com vários nomes (omni_*, pixel, sem prefixo)
+# e eles se sobrepõem: vale o primeiro que existir, nunca a soma.
+ACOES_PAGINA = ("landing_page_view", "omni_landing_page_view")
+ACOES_CHECKOUT = (
+    "omni_initiated_checkout",
+    "initiate_checkout",
+    "offsite_conversion.fb_pixel_initiate_checkout",
+)
+ACOES_COMPRA = ("omni_purchase", "purchase", "offsite_conversion.fb_pixel_purchase")
+
+_transport: httpx.AsyncBaseTransport | None = None
+"""Só os testes trocam (httpx.MockTransport). None = rede de verdade."""
+
+
+class MetaAdsErro(Exception):
+    """Falha ao consultar o Meta — a mensagem já vai pronta pra tela."""
+
+
+class MetaNaoConfigurado(MetaAdsErro):
+    """Falta o META_ACCESS_TOKEN no backend."""
+
+
+@dataclass(frozen=True)
+class LinhaInsight:
+    """Uma campanha, conjunto ou anúncio com as métricas somadas no período."""
+
+    id: str
+    nome: str
+    gasto: Decimal = Decimal("0")
+    impressoes: int = 0
+    cliques: int = 0
+    """Cliques no link (inline_link_clicks)."""
+    visualizacoes_pagina: int = 0
+    checkouts: int = 0
+    compras: int = 0
+    """Compras que o próprio Meta atribuiu — só pra comparar com as nossas."""
+
+
+def _act(ad_account_id: str) -> str:
+    """A Meta espera o ad_account_id prefixado com 'act_'."""
+    return ad_account_id if ad_account_id.startswith("act_") else f"act_{ad_account_id}"
+
+
+def _decimal(valor: Any) -> Decimal:
+    try:
+        return Decimal(str(valor if valor is not None else "0"))
+    except (InvalidOperation, ValueError):
+        return Decimal("0")
+
+
+def _inteiro(valor: Any) -> int:
+    return int(_decimal(valor))
+
+
+def _acao(bruta: dict[str, Any], tipos: tuple[str, ...]) -> int:
+    """Valor da primeira ação de `tipos` presente na linha (0 se nenhuma)."""
+    acoes = bruta.get("actions")
+    if not isinstance(acoes, list):
+        return 0
+    valores = {a.get("action_type"): a.get("value") for a in acoes if isinstance(a, dict)}
+    for tipo in tipos:
+        if tipo in valores:
+            return _inteiro(valores[tipo])
+    return 0
+
+
+def normalizar_insight(bruta: dict[str, Any], nivel: NivelMeta) -> LinhaInsight | None:
+    """Linha crua do Meta → LinhaInsight. None quando vem sem id."""
+    id_ = str(bruta.get(f"{nivel}_id") or "").strip()
+    if not id_:
+        return None
+    return LinhaInsight(
+        id=id_,
+        nome=str(bruta.get(f"{nivel}_name") or "").strip() or id_,
+        gasto=_decimal(bruta.get("spend")),
+        impressoes=_inteiro(bruta.get("impressions")),
+        cliques=_inteiro(bruta.get("inline_link_clicks")),
+        visualizacoes_pagina=_acao(bruta, ACOES_PAGINA),
+        checkouts=_acao(bruta, ACOES_CHECKOUT),
+        compras=_acao(bruta, ACOES_COMPRA),
+    )
+
+
+def _params_insights(
+    token: str,
+    inicio: date,
+    fim: date,
+    nivel: NivelMeta,
+    campanha_id: str | None,
+    conjunto_id: str | None,
+) -> dict[str, str]:
+    params = {
+        "level": nivel,
+        "fields": f"{_CAMPOS_NIVEL[nivel]},{_CAMPOS_METRICAS}",
+        "time_range": json.dumps({"since": inicio.isoformat(), "until": fim.isoformat()}),
+        "limit": "500",
+        "access_token": token,
+    }
+    filtros = [
+        {"field": campo, "operator": "IN", "value": [valor]}
+        for campo, valor in (("campaign.id", campanha_id), ("adset.id", conjunto_id))
+        if valor
+    ]
+    if filtros:
+        params["filtering"] = json.dumps(filtros)
+    return params
+
+
+def _mensagem_erro(resp: httpx.Response) -> str:
+    try:
+        detalhe = (resp.json().get("error") or {}).get("message") or ""
+    except ValueError:
+        detalhe = ""
+    base = f"O Meta recusou a consulta (erro {resp.status_code})"
+    return f"{base}: {detalhe}" if detalhe else f"{base}."
+
+
+async def _baixar_paginas(url: str, params: dict[str, str]) -> list[dict[str, Any]]:
+    """Segue a paginação do Meta até o fim. Não loga a URL: o `next` leva o token."""
+    linhas: list[dict[str, Any]] = []
+    proxima: str | None = url
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT_S, transport=_transport) as cli:
+            while proxima:
+                resp = await cli.get(proxima, params=params)
+                if resp.status_code >= 400:
+                    logger.error("Meta API %s em insights: %s", resp.status_code, resp.text[:300])
+                    raise MetaAdsErro(_mensagem_erro(resp))
+                payload = resp.json()
+                linhas.extend(payload.get("data") or [])
+                proxima = (payload.get("paging") or {}).get("next")
+                params = {}  # a query já vem na URL "next"
+    except httpx.HTTPError as e:
+        logger.warning("Meta sem resposta em insights: %s", type(e).__name__)
+        raise MetaAdsErro("O Meta não respondeu. Tente de novo em instantes.") from e
+    return linhas
+
+
+async def puxar_insights(
+    ad_account_id: str,
+    inicio: date,
+    fim: date,
+    nivel: NivelMeta = "campaign",
+    filtro_nome: str | None = None,
+    campanha_id: str | None = None,
+    conjunto_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """
+    Linhas cruas de insights da conta, somadas em [inicio, fim], uma por
+    campanha, conjunto ou anúncio (`nivel`). Passe por `normalizar_insight`.
+
+    `filtro_nome` = trecho do nome da CAMPANHA (mesma regra do sync de
+    gasto). `campanha_id` / `conjunto_id` restringem aos filhos de um pai.
+
+    Diferente de `puxar_gasto_por_dia`, falha vira `MetaAdsErro`: a tela
+    precisa distinguir "o Meta não respondeu" de "não houve gasto".
+    """
+    token = _token()
+    if not token:
+        raise MetaNaoConfigurado(
+            "O token do Meta (META_ACCESS_TOKEN) não está configurado neste servidor."
+        )
+    if fim < inicio:
+        return []
+    params = _params_insights(token, inicio, fim, nivel, campanha_id, conjunto_id)
+    linhas = await _baixar_paginas(f"{BASE_URL}/{_act(ad_account_id)}/insights", params)
+    filtro = (filtro_nome or "").strip().lower()
+    if not filtro:
+        return linhas
+    return [l for l in linhas if filtro in (l.get("campaign_name") or "").lower()]

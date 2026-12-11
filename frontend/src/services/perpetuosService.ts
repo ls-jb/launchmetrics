@@ -5,6 +5,7 @@ import type {
   MetaContaExtra,
   OfertaDisponivel,
   OfertaDoDiaPerp,
+  PainelCampanhas,
   Perpetuo,
   PerpetuoAporte,
   PerpetuoCompleto,
@@ -179,6 +180,24 @@ export const perpetuosService = {
         params: { dias },
       })
       .then((r) => r.data),
+
+  /** Aba Campanhas: gasto do Meta × vendas do nosso rastreamento. Sem
+   * `pais` = as campanhas; com a campanha = os conjuntos dela; com campanha
+   * e conjunto = os anúncios. Os pais são a `chave` da linha aberta. */
+  campanhas: (
+    perpetuoId: string,
+    inicio?: string,
+    fim?: string,
+    pais: { campanha?: string; conjunto?: string } = {},
+  ) => {
+    const { params } = paramsPeriodo(inicio, fim)
+    params.nivel = pais.conjunto ? 'anuncio' : pais.campanha ? 'conjunto' : 'campanha'
+    if (pais.campanha) params.campanha = pais.campanha
+    if (pais.conjunto) params.conjunto = pais.conjunto
+    return api
+      .get<PainelCampanhas>(`/api/perpetuos/${perpetuoId}/campanhas`, { params })
+      .then((r) => r.data)
+  },
 
   // VSLs (VTurb)
   vturbPlayersDisponiveis: () =>
