@@ -165,6 +165,57 @@ async def test_puxar_insights_sem_token_avisa_que_nao_esta_configurado(meta_fals
     assert pedidos == []
 
 
+async def test_puxar_status_das_campanhas_da_conta_segue_as_paginas(meta_falso):
+    pedidos = meta_falso(
+        [
+            (
+                200,
+                {
+                    "data": [{"id": CAMP_A, "effective_status": "ACTIVE"}],
+                    "paging": {"next": "https://graph.facebook.com/proxima?after=x"},
+                },
+            ),
+            (200, {"data": [{"id": CAMP_B, "effective_status": "PAUSED"}, {"id": "sem-status"}]}),
+        ]
+    )
+    assert await meta.puxar_status("123", "campaign") == {CAMP_A: "ACTIVE", CAMP_B: "PAUSED"}
+    assert pedidos[0].url.path.endswith("/act_123/campaigns")
+    assert pedidos[0].url.params["fields"] == "id,effective_status"
+    assert len(pedidos) == 2
+
+
+async def test_puxar_status_dos_filhos_pergunta_ao_pai(meta_falso):
+    pedidos = meta_falso([(200, {"data": []}), (200, {"data": []})])
+    await meta.puxar_status(CAMP_A, "adset")
+    await meta.puxar_status(CONJ_A1, "ad")
+    assert [p.url.path.split("/")[-2:] for p in pedidos] == [[CAMP_A, "adsets"], [CONJ_A1, "ads"]]
+
+
+async def test_puxar_status_com_erro_e_sem_token(meta_falso):
+    meta_falso([(400, {"error": {"message": "Unsupported get request."}})])
+    with pytest.raises(meta.MetaAdsErro, match="erro 400"):
+        await meta.puxar_status("123", "campaign")
+    meta_falso([], token=None)
+    with pytest.raises(meta.MetaNaoConfigurado):
+        await meta.puxar_status("123", "campaign")
+
+
+@pytest.mark.parametrize(
+    "bruto, ligado",
+    [
+        ("ACTIVE", True),
+        ("WITH_ISSUES", True),  # ligada, com problema de entrega
+        ("PENDING_REVIEW", True),
+        ("PAUSED", False),
+        ("CAMPAIGN_PAUSED", False),  # o conjunto está ligado, a campanha não
+        ("ADSET_PAUSED", False),
+        ("ARCHIVED", False),
+    ],
+)
+def test_ligado_e_o_botao_do_gerenciador_contando_os_pais(bruto, ligado):
+    assert meta.esta_ligado(bruto) is ligado
+
+
 def test_juntar_insights_soma_linhas_repetidas_do_mesmo_id():
     outra_pagina = {**BRUTA, "spend": "49.60", "inline_link_clicks": "100", "actions": []}
     (linha,) = svc.juntar_insights([BRUTA, outra_pagina, {"campaign_name": "sem id"}], "campaign")
@@ -401,6 +452,58 @@ def test_pais_do_nivel():
 
 
 # ============================================================
+# Ativas e desativadas
+# ============================================================
+def test_status_da_linha():
+    status = {CAMP_A: "ACTIVE", CAMP_B: "PAUSED"}
+    assert svc.status_da_linha(CAMP_A, True, status) == "ativa"
+    assert svc.status_da_linha(CAMP_B, True, status) == "desativada"
+    assert svc.status_da_linha("999", True, status) == "desativada"  # gastou e o Meta não lista mais: arquivada
+    assert svc.status_da_linha("999", False, status) is None  # só nas vendas: pode nem ser desta conta
+    assert svc.status_da_linha(None, False, status) is None  # a venda trouxe só o nome
+    assert svc.status_da_linha(CAMP_A, True, None) is None  # o Meta não informou
+
+
+def test_filtro_de_status_lista_e_soma_so_as_linhas_dele():
+    insights = [_insight(CAMP_A, "[DS] VENDAS 01", "100"), _insight(CAMP_B, "[DS] PAUSADA", "40")]
+    vendas = [_da_campanha_a(), _so_nome("[DS] PAUSADA"), _venda({"sck": RATOEIRA})]
+    status = {CAMP_A: "ACTIVE", CAMP_B: "PAUSED"}
+    ref = svc.referencia(vendas, insights)
+
+    def _com(filtro):
+        return svc.montar_painel(INICIO, FIM, "campanha", insights, vendas, ref, None, status, filtro)
+
+    todas, ativas, desativadas = _com("todas"), _com("ativas"), _com("desativadas")
+
+    assert {l.chave: l.status for l in todas.linhas} == {CAMP_A: "ativa", CAMP_B: "desativada"}
+    assert (todas.filtro_status, todas.status_ok) == ("todas", True)
+    assert (todas.total.vendas_total, len(todas.fora)) == (3, 1)  # bate com o topo
+
+    assert [l.chave for l in ativas.linhas] == [CAMP_A]
+    assert (ativas.total.gasto, ativas.total.vendas_total, ativas.fora) == (Decimal("100"), 1, [])
+    assert [l.chave for l in desativadas.linhas] == [CAMP_B]
+    assert (desativadas.total.gasto, desativadas.total.vendas_total) == (Decimal("40"), 1)
+    assert ativas.cobertura == todas.cobertura  # o aviso de rastreamento é do período inteiro
+
+
+def test_sem_status_do_meta_o_filtro_nao_e_aplicado():
+    insights = [_insight(CAMP_A, "[DS] VENDAS 01", "100")]
+    painel = svc.montar_painel(
+        INICIO, FIM, "campanha", insights, [_da_campanha_a()], CONFIAVEL, None, None, "ativas"
+    )
+    assert (painel.filtro_status, painel.status_ok) == ("todas", False)
+    assert [(l.chave, l.status) for l in painel.linhas] == [(CAMP_A, None)]
+
+
+def test_filtro_sem_nenhuma_linha_mantem_o_total_com_gasto_zero():
+    insights = [_insight(CAMP_A, "[DS] VENDAS 01", "100")]
+    painel = svc.montar_painel(
+        INICIO, FIM, "campanha", insights, [], CONFIAVEL, None, {CAMP_A: "ACTIVE"}, "desativadas"
+    )
+    assert (painel.linhas, painel.total.gasto, painel.total.no_meta) == ([], Decimal("0"), True)
+
+
+# ============================================================
 # Orquestração (banco e Meta falsos)
 # ============================================================
 class _BancoFalso:
@@ -414,7 +517,8 @@ class _BancoFalso:
 @pytest.fixture
 def cenario(monkeypatch):
     """Perpétuo com 2 contas do Meta, vendas fixas e cache em memória.
-    `chamadas` guarda cada ida ao Meta: (conta, nível, filtro, campanha, conjunto)."""
+    `chamadas` guarda cada ida ao Meta: (conta, nível, filtro, campanha, conjunto);
+    `chamadas_status`, cada pergunta de ligado/desligado: (dono, nível)."""
     perp = SimpleNamespace(
         data_inicio=INICIO,
         meta_ad_account_id="111",
@@ -427,8 +531,11 @@ def cenario(monkeypatch):
         vendas=[_da_campanha_a(), _da_campanha_a(), _venda({"sck": RATOEIRA})],
         respostas={},
         chamadas=[],
+        status={},
+        chamadas_status=[],
         cache={},
         erro=None,
+        erro_status=None,
     )
 
     async def _contexto(_db, _id):
@@ -443,6 +550,12 @@ def cenario(monkeypatch):
             raise estado.erro
         return estado.respostas.get((conta, nivel), [])
 
+    async def _status(dono, nivel):
+        estado.chamadas_status.append((dono, nivel))
+        if estado.erro_status:
+            raise estado.erro_status
+        return estado.status.get((dono, nivel), {})
+
     async def _ler(_db, chaves):
         return {c: estado.cache[c] for c in chaves if c in estado.cache}
 
@@ -452,6 +565,7 @@ def cenario(monkeypatch):
     monkeypatch.setattr(svc.luzi_dados_service, "carregar_contexto", _contexto)
     monkeypatch.setattr(svc, "carregar_vendas", _vendas)
     monkeypatch.setattr(svc.meta_ads_service, "puxar_insights", _puxar)
+    monkeypatch.setattr(svc.meta_ads_service, "puxar_status", _status)
     monkeypatch.setattr(svc.cache_externo, "ler", _ler)
     monkeypatch.setattr(svc.cache_externo, "gravar", _gravar)
     return estado
@@ -535,3 +649,46 @@ async def test_perpetuo_inexistente_devolve_none(cenario, monkeypatch):
 
     monkeypatch.setattr(svc.luzi_dados_service, "carregar_contexto", _sem_contexto)
     assert await svc.painel_campanhas(cenario.db, uuid4(), INICIO, FIM) is None
+
+
+async def test_status_vem_das_contas_do_perpetuo_e_fica_em_cache(cenario):
+    cenario.respostas[("111", "campaign")] = [BRUTA]
+    cenario.status[("111", "campaign")] = {CAMP_A: "PAUSED"}
+
+    desativadas = await svc.painel_campanhas(cenario.db, uuid4(), INICIO, FIM, status="desativadas")
+    ativas = await svc.painel_campanhas(cenario.db, uuid4(), INICIO, FIM, status="ativas")
+
+    assert cenario.chamadas_status == [("111", "campaign"), ("222", "campaign")]  # a 2ª vez veio do cache
+    assert [(l.chave, l.status) for l in desativadas.linhas] == [(CAMP_A, "desativada")]
+    assert (desativadas.filtro_status, desativadas.total.vendas_total, desativadas.fora) == ("desativadas", 2, [])
+    assert (ativas.linhas, ativas.total.vendas_total) == ([], 0)
+
+
+async def test_status_dos_conjuntos_pergunta_a_campanha_aberta(cenario):
+    cenario.respostas[("111", "campaign")] = [BRUTA]
+    cenario.respostas[("111", "adset")] = [
+        {"campaign_id": CAMP_A, "campaign_name": "[DS] VENDAS 01", "adset_id": CONJ_A1, "adset_name": "CONJ ABERTO", "spend": "350.40"}
+    ]
+    cenario.status[(CAMP_A, "adset")] = {CONJ_A1: "CAMPAIGN_PAUSED"}
+    painel = await svc.painel_campanhas(cenario.db, uuid4(), INICIO, FIM, "conjunto", CAMP_A)
+
+    assert cenario.chamadas_status == [(CAMP_A, "adset")]
+    assert [(l.chave, l.status) for l in painel.linhas] == [(CONJ_A1, "desativada")]
+
+
+async def test_falha_so_no_status_mantem_o_painel_e_ignora_o_filtro(cenario):
+    cenario.respostas[("111", "campaign")] = [BRUTA]
+    cenario.erro_status = meta.MetaAdsErro("O Meta não respondeu.")
+    painel = await svc.painel_campanhas(cenario.db, uuid4(), INICIO, FIM, status="ativas")
+
+    assert (painel.meta_ok, painel.aviso) == (True, None)
+    assert (painel.status_ok, painel.filtro_status) == (False, "todas")
+    assert [(l.chave, l.status) for l in painel.linhas] == [(CAMP_A, None)]
+
+
+async def test_meta_fora_do_ar_nem_pergunta_o_status(cenario):
+    cenario.erro = meta.MetaAdsErro("O Meta não respondeu. Tente de novo em instantes.")
+    painel = await svc.painel_campanhas(cenario.db, uuid4(), INICIO, FIM, status="ativas")
+
+    assert cenario.chamadas_status == []
+    assert (painel.status_ok, painel.filtro_status, len(painel.linhas)) == (False, "todas", 1)

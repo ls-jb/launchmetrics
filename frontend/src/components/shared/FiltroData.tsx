@@ -1,10 +1,29 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { format, subDays } from 'date-fns'
 
 interface FiltroDataProps {
   onChange: (inicio: string, fim: string) => void
+  /** Período aplicado. Se mudar por fora (outro filtro da mesma tela), os
+   * campos acompanham. */
   inicioInicial?: string
   fimInicial?: string
+  /** Primeiro dia com dados (YYYY-MM-DD). Com ele aparece o atalho
+   * "Máximo": desse dia até hoje. */
+  inicioMaximo?: string
+}
+
+/** Botão de atalho / opção de filtro; `ativo` = é o que está valendo. */
+export function estiloAtalhoFiltro(ativo: boolean, travado = false): CSSProperties {
+  return {
+    background: ativo ? '#7C6AF722' : 'var(--border)',
+    border: `1px solid ${ativo ? '#7C6AF7' : 'var(--border-strong)'}`,
+    borderRadius: 6,
+    color: ativo ? 'var(--text-strong)' : 'var(--text-muted)',
+    fontSize: 12,
+    padding: '8px 12px',
+    cursor: travado ? 'not-allowed' : 'pointer',
+    opacity: travado ? 0.5 : 1,
+  }
 }
 
 /** `dias` = quantos dias atrás começa; `ateDias` = quantos dias atrás
@@ -34,7 +53,7 @@ function dataCompleta(valor: string): boolean {
   return FORMATO_DATA.test(valor) && Number(valor.slice(0, 4)) >= ANO_MINIMO
 }
 
-export function FiltroData({ onChange, inicioInicial, fimInicial }: FiltroDataProps) {
+export function FiltroData({ onChange, inicioInicial, fimInicial, inicioMaximo }: FiltroDataProps) {
   const hoje = format(new Date(), 'yyyy-MM-dd')
   const inicioPadrao = inicioInicial ?? format(subDays(new Date(), 6), 'yyyy-MM-dd')
   const fimPadrao = fimInicial ?? hoje
@@ -55,6 +74,20 @@ export function FiltroData({ onChange, inicioInicial, fimInicial }: FiltroDataPr
     timerRef.current = null
   }
   useEffect(() => cancelarTimer, [])
+
+  // Período aplicado mudou por fora (ex.: outro filtro da mesma tela, ligado
+  // ao mesmo período): os campos acompanham. Mudança que saiu daqui já está
+  // em `aplicadoRef` e não faz nada.
+  useEffect(() => {
+    if (!inicioInicial || !fimInicial) return
+    const aplicado = aplicadoRef.current
+    if (inicioInicial === aplicado.inicio && fimInicial === aplicado.fim) return
+    // digitação pela metade neste filtro não pode sobrescrever o que veio de fora
+    cancelarTimer()
+    aplicadoRef.current = { inicio: inicioInicial, fim: fimInicial }
+    setInicio(inicioInicial)
+    setFim(fimInicial)
+  }, [inicioInicial, fimInicial])
 
   const commitar = (novoInicio: string, novoFim: string) => {
     cancelarTimer()
@@ -103,6 +136,15 @@ export function FiltroData({ onChange, inicioInicial, fimInicial }: FiltroDataPr
       return
     }
     commitar(FORMATO_DATA.test(inicio) ? inicio : aplicado.inicio, fim)
+  }
+
+  const atalhos = ATALHOS.map((a) => ({
+    label: a.label,
+    inicio: diasAtras(a.dias),
+    fim: diasAtras(a.ateDias),
+  }))
+  if (inicioMaximo && FORMATO_DATA.test(inicioMaximo)) {
+    atalhos.push({ label: 'Máximo', inicio: inicioMaximo, fim: hoje })
   }
 
   return (
@@ -166,24 +208,20 @@ export function FiltroData({ onChange, inicioInicial, fimInicial }: FiltroDataPr
           }}
         />
       </div>
-      <div style={{ display: 'flex', gap: 6 }}>
-        {ATALHOS.map((a) => (
-          <button
-            key={a.label}
-            onClick={() => aplicar(diasAtras(a.dias), diasAtras(a.ateDias))}
-            style={{
-              background: 'var(--border)',
-              border: '1px solid var(--border-strong)',
-              borderRadius: 6,
-              color: 'var(--text-muted)',
-              fontSize: 12,
-              padding: '8px 12px',
-              cursor: 'pointer',
-            }}
-          >
-            {a.label}
-          </button>
-        ))}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        {atalhos.map((a) => {
+          const ativo = a.inicio === inicio && a.fim === fim
+          return (
+            <button
+              key={a.label}
+              aria-pressed={ativo}
+              onClick={() => aplicar(a.inicio, a.fim)}
+              style={estiloAtalhoFiltro(ativo)}
+            >
+              {a.label}
+            </button>
+          )
+        })}
       </div>
     </div>
   )

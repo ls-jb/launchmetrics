@@ -24,7 +24,7 @@ from app.schemas.perpetuo import (
     PontoVendaCategoria,
     ReenvioPlanilhaResponse,
 )
-from app.schemas.perpetuo_campanhas import NivelCampanha, PainelCampanhas
+from app.schemas.perpetuo_campanhas import FiltroStatus, NivelCampanha, PainelCampanhas
 from app.schemas.perpetuo_vturb import (
     CategoriaVsl,
     VslAnalise,
@@ -335,6 +335,12 @@ async def painel_campanhas(
     conjunto: str | None = Query(default=None),
     inicio: date | None = Query(default=None),
     fim: date | None = Query(default=None),
+    filtro_status: FiltroStatus = Query(
+        default="todas",
+        alias="status",
+        description="Só as linhas ligadas (ativas) ou desligadas (desativadas) "
+        "no Meta agora. Com filtro, o total é a soma das linhas listadas.",
+    ),
     db: AsyncSession = Depends(get_db),
     _: dict = Depends(verify_token),
 ):
@@ -344,7 +350,7 @@ async def painel_campanhas(
     com as vendas e um aviso."""
     try:
         painel = await campanhas_svc.painel_campanhas(
-            db, perpetuo_id, inicio, fim, nivel, campanha, conjunto
+            db, perpetuo_id, inicio, fim, nivel, campanha, conjunto, filtro_status
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

@@ -1,31 +1,53 @@
-import { useState } from 'react'
+import { useState, type CSSProperties } from 'react'
 
-import { useCampanhas } from '@/hooks/useCampanhas'
+import {
+  FILTROS_STATUS_CAMPANHA,
+  useCampanhas,
+  useFiltroStatusCampanhas,
+} from '@/hooks/useCampanhas'
 import { formatBRLPreciso, formatNum, formatTaxa } from '@/lib/tokens'
-import type { PainelCampanhas, SituacaoCampanha } from '@/types'
+import type { FiltroStatusCampanha, PainelCampanhas, SituacaoCampanha } from '@/types'
 
 import { BotaoAtualizar } from './BotaoAtualizar'
-import { COR_SITUACAO, avisoAtencao } from './campanhasEstilos'
+import { COR_SITUACAO, avisoAtencao, pontoStatus } from './campanhasEstilos'
+import { FiltroData, estiloAtalhoFiltro } from './FiltroData'
 import { TabelaCampanhas, type ColunaCampanha, type OrdemCampanhas } from './TabelaCampanhas'
 import { avisoErro, botaoSecundarioVsl, textoMudoVsl, tituloSecaoVsl } from './vslEstilos'
 
+const ROTULO_FILTRO_STATUS: Record<FiltroStatusCampanha, string> = {
+  todas: 'Todas',
+  ativas: 'Ativas',
+  desativadas: 'Desativadas',
+}
+
 /** Aba "Campanhas" do perpétuo: um segundo gerenciador de anúncios, com o
  * gasto do Meta e as vendas que o NOSSO rastreamento ligou a cada campanha.
- * Não entra no refresh automático da página: recarrega ao trocar o período
- * ou no botão Atualizar (o backend guarda a resposta do Meta por 10 min). */
+ * Não entra no refresh automático da página: recarrega ao trocar o período,
+ * o filtro de status ou no botão Atualizar (o backend guarda a resposta do
+ * Meta por 10 min).
+ *
+ * O período é o MESMO da página (blocos do topo): o filtro daqui e o de
+ * cima mexem no mesmo período, pra soma da tabela bater com os blocos. */
 export function AbaCampanhas({
   perpetuoId,
   inicio,
   fim,
+  inicioMaximo,
+  onMudarPeriodo,
 }: {
   perpetuoId: string
   inicio?: string
   fim?: string
+  /** Primeiro dia do perpétuo: o atalho "Máximo" vai dele até hoje. */
+  inicioMaximo?: string
+  onMudarPeriodo: (inicio: string, fim: string) => void
 }) {
+  const { status, mudarStatus } = useFiltroStatusCampanhas()
   const { painel, carregando, erro, filhos, carregar, alternar, tentarDeNovo } = useCampanhas(
     perpetuoId,
     inicio,
     fim,
+    status,
   )
   const [ordem, setOrdem] = useState<OrdemCampanhas>({ coluna: 'gasto', desc: true })
 
@@ -45,6 +67,25 @@ export function AbaCampanhas({
         </span>
       </div>
 
+      <div style={barraFiltros}>
+        <FiltroData
+          inicioInicial={inicio}
+          fimInicial={fim}
+          inicioMaximo={inicioMaximo}
+          onChange={onMudarPeriodo}
+        />
+        <FiltroStatus
+          valor={status}
+          onMudar={mudarStatus}
+          disponivel={!painel || painel.status_ok}
+        />
+      </div>
+      <p style={{ ...textoMudoVsl, margin: '0 0 12px' }}>
+        O período é o mesmo dos blocos do topo.
+        {painel && painel.filtro_status !== 'todas' &&
+          ` Mostrando só as campanhas ${painel.filtro_status} no Meta agora: o total da tabela soma só elas, os blocos do topo continuam com tudo.`}
+      </p>
+
       {erro && (
         <div style={{ ...avisoErro, marginBottom: 12, display: 'flex', alignItems: 'center', gap: 12 }}>
           <span style={{ flex: 1 }}>{erro}</span>
@@ -54,7 +95,7 @@ export function AbaCampanhas({
         </div>
       )}
 
-      {painel && <Avisos painel={painel} />}
+      {painel && <Avisos painel={painel} filtroPedido={status} />}
       {painel?.meta_ok && <Legenda painel={painel} />}
 
       {painel ? (
@@ -73,14 +114,67 @@ export function AbaCampanhas({
   )
 }
 
-/** Avisos que mudam a leitura da tabela: Meta fora do ar e rastreamento
- * incompleto (quando só o verde é pintado). */
-function Avisos({ painel }: { painel: PainelCampanhas }) {
+/** Todas / Ativas / Desativadas: quem está ligado no Meta AGORA. Sem essa
+ * informação do Meta (`disponivel` false) só "Todas" funciona. */
+function FiltroStatus({
+  valor,
+  onMudar,
+  disponivel,
+}: {
+  valor: FiltroStatusCampanha
+  onMudar: (novo: FiltroStatusCampanha) => void
+  disponivel: boolean
+}) {
+  return (
+    <div>
+      <span style={rotuloFiltro}>Campanhas</span>
+      <div role="group" aria-label="Filtrar campanhas pelo status no Meta" style={{ display: 'flex', gap: 6 }}>
+        {FILTROS_STATUS_CAMPANHA.map((f) => {
+          const travado = f !== 'todas' && !disponivel
+          return (
+            <button
+              key={f}
+              type="button"
+              aria-pressed={f === valor}
+              disabled={travado}
+              onClick={() => onMudar(f)}
+              title={
+                travado
+                  ? 'O Meta não informou quais campanhas estão ligadas.'
+                  : 'Ligadas ou desligadas no Meta agora (não no período).'
+              }
+              style={estiloAtalhoFiltro(f === valor, travado)}
+            >
+              {ROTULO_FILTRO_STATUS[f]}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+/** Avisos que mudam a leitura da tabela: Meta fora do ar, filtro de status
+ * que não pôde ser aplicado e rastreamento incompleto (quando só o verde é
+ * pintado). */
+function Avisos({
+  painel,
+  filtroPedido,
+}: {
+  painel: PainelCampanhas
+  filtroPedido: FiltroStatusCampanha
+}) {
   const c = painel.cobertura
   const soRatoeira = painel.fora.find((f) => f.motivo === 'codigo_externo')?.vendas_total ?? 0
+  const filtroIgnorado = painel.meta_ok && filtroPedido !== 'todas' && !painel.status_ok
   return (
     <>
       {painel.aviso && <div style={{ ...avisoAtencao, marginBottom: 12 }}>{painel.aviso}</div>}
+      {filtroIgnorado && (
+        <div style={{ ...avisoAtencao, marginBottom: 12 }}>
+          O Meta não informou quais campanhas estão ligadas agora. Mostrando todas.
+        </div>
+      )}
       {!c.confiavel && (
         <div style={{ ...avisoAtencao, marginBottom: 12 }}>
           <strong>Rastreamento incompleto neste período.</strong> Só {formatTaxa(c.pct * 100, 0)} das
@@ -119,6 +213,38 @@ function Legenda({ painel }: { painel: PainelCampanhas }) {
           {i.texto}
         </span>
       ))}
+      {painel.status_ok && (
+        <>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span aria-hidden style={pontoStatus(true)} />
+            Ligada no Meta agora
+          </span>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span aria-hidden style={pontoStatus(false)} />
+            Desligada
+          </span>
+        </>
+      )}
     </div>
   )
+}
+
+const barraFiltros: CSSProperties = {
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'flex-end',
+  gap: '12px 28px',
+  background: 'var(--surface)',
+  border: '1px solid var(--border)',
+  borderRadius: 12,
+  padding: '0.75rem 1rem',
+  marginBottom: 8,
+}
+
+/** Mesmo rótulo dos campos "Início" e "Fim" do filtro de data. */
+const rotuloFiltro: CSSProperties = {
+  display: 'block',
+  fontSize: 11,
+  color: 'var(--text-faint)',
+  marginBottom: 6,
 }

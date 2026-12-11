@@ -2,6 +2,7 @@ import { api } from './api'
 import type {
   CategoriaPerpetuo,
   CategoriaVsl,
+  FiltroStatusCampanha,
   MetaContaExtra,
   OfertaDisponivel,
   OfertaDoDiaPerp,
@@ -183,17 +184,20 @@ export const perpetuosService = {
 
   /** Aba Campanhas: gasto do Meta × vendas do nosso rastreamento. Sem
    * `pais` = as campanhas; com a campanha = os conjuntos dela; com campanha
-   * e conjunto = os anúncios. Os pais são a `chave` da linha aberta. */
+   * e conjunto = os anúncios. Os pais são a `chave` da linha aberta.
+   * `status` deixa só as linhas ligadas (ou desligadas) no Meta agora. */
   campanhas: (
     perpetuoId: string,
     inicio?: string,
     fim?: string,
     pais: { campanha?: string; conjunto?: string } = {},
+    status: FiltroStatusCampanha = 'todas',
   ) => {
     const { params } = paramsPeriodo(inicio, fim)
     params.nivel = pais.conjunto ? 'anuncio' : pais.campanha ? 'conjunto' : 'campanha'
     if (pais.campanha) params.campanha = pais.campanha
     if (pais.conjunto) params.conjunto = pais.conjunto
+    if (status !== 'todas') params.status = status
     return api
       .get<PainelCampanhas>(`/api/perpetuos/${perpetuoId}/campanhas`, { params })
       .then((r) => r.data)

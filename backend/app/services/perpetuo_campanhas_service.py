@@ -18,6 +18,8 @@ Regras:
   verde vale — o resto seria julgar campanha com venda faltando.
 - Se o Meta falhar (ou faltar token/conta), o painel sai assim mesmo, só
   com as vendas, sem cor nenhuma, e leva um aviso.
+- Ativa / desativada: o estado de AGORA no Meta (`effective_status`), não o
+  do período. Com o filtro, a lista e o total são só das linhas dele.
 
 O miolo é de funções puras (sem banco nem rede) — ver os testes.
 """
@@ -26,7 +28,7 @@ from __future__ import annotations
 import asyncio
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -37,12 +39,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Perpetuo
 from app.schemas.perpetuo_campanhas import (
     CoberturaCampanhas,
+    FiltroStatus,
     LinhaCampanha,
     LinhaForaCampanha,
     MotivoFora,
     NivelCampanha,
     PainelCampanhas,
     SituacaoLinha,
+    StatusLinha,
 )
 from app.services import (
     cache_externo,
@@ -75,6 +79,10 @@ CHAVE_NAO_IDENTIFICADO = "nao-identificado"
 CHAVE_TOTAL = "total"
 RETICENCIAS = "…"
 PREFIXO_CACHE = "meta:insights:v1:"
+PREFIXO_CACHE_STATUS = "meta:status:v1:"
+TTL_STATUS = timedelta(minutes=10)
+"""Ligar/desligar muda a qualquer hora: o status não fica guardado mais que isso."""
+_STATUS_DO_FILTRO: dict[str, StatusLinha] = {"ativas": "ativa", "desativadas": "desativada"}
 SO_VENDAS = "Mostrando só as vendas."
 
 ROTULOS_FORA: dict[MotivoFora, str] = {
@@ -108,6 +116,11 @@ class Referencia:
     tem_gasto: bool = True
     """False = o Meta não respondeu (ou não há conta de anúncios): sem o
     gasto não dá pra dizer se a linha se pagou, então nada é pintado."""
+
+    def do_escopo(self, confiavel: bool, tem_gasto: bool) -> Referencia:
+        """Régua de um painel: o rastreamento precisa ser confiável no
+        perpétuo inteiro E no escopo aberto."""
+        return Referencia(self.cpa_medio, self.confiavel and confiavel, tem_gasto)
 
 
 _SEM_REGUA = Referencia(cpa_medio=None, confiavel=False)
@@ -224,6 +237,20 @@ def classificar(
     return "sem_venda" if ref.confiavel and gastou_um_cpa else "neutra"
 
 
+def status_da_linha(
+    id_: str | None, no_meta: bool, status: dict[str, str] | None
+) -> StatusLinha | None:
+    """Ligada ou desligada no Meta. None = o Meta não informou (`status`
+    None) ou a linha não é um item do Meta. Quem gastou no período e o Meta
+    não lista mais foi arquivado ou excluído: desativada."""
+    if status is None or not id_:
+        return None
+    bruto = status.get(id_)
+    if bruto is None:
+        return "desativada" if no_meta else None
+    return "ativa" if meta_ads_service.esta_ligado(bruto) else "desativada"
+
+
 def _taxas_do_meta(meta: LinhaInsight) -> dict[str, Decimal | None]:
     """CPC, CTR, connect rate e custo por checkout — com o gasto puro, como
     o gerenciador mostra."""
@@ -328,6 +355,7 @@ def montar_linhas(
     grupos: dict[str, list[VendaCampanha]],
     nivel: NivelCampanha,
     ref: Referencia,
+    status: dict[str, str] | None = None,
 ) -> list[LinhaCampanha]:
     """Uma linha por item do Meta + uma por grupo de vendas que o Meta não
     devolveu (gasto zero). Maior gasto primeiro."""
@@ -352,7 +380,11 @@ def montar_linhas(
                 expansivel=expansivel,
             )
         )
-    return sorted(linhas, key=lambda l: (-l.gasto, -l.vendas_total, l.nome))
+    ordenadas = sorted(linhas, key=lambda l: (-l.gasto, -l.vendas_total, l.nome))
+    return [
+        l.model_copy(update={"status": status_da_linha(l.id, l.no_meta, status)})
+        for l in ordenadas
+    ]
 
 
 def _motivo(venda: VendaCampanha) -> MotivoFora:
@@ -410,6 +442,28 @@ def referencia(vendas: list[VendaCampanha], insights_campanha: list[LinhaInsight
     )
 
 
+def _recorte(
+    linhas: list[LinhaCampanha],
+    insights: list[LinhaInsight],
+    grupos: dict[str, list[VendaCampanha]],
+    filtro: FiltroStatus,
+) -> tuple[list[LinhaCampanha], list[LinhaInsight], list[VendaCampanha]]:
+    """Só as linhas do filtro (ativas ou desativadas), com os insights e as
+    vendas delas — a base do total, que passa a ser a soma do que está na
+    lista."""
+    alvo = _STATUS_DO_FILTRO[filtro]
+    visiveis = [l for l in linhas if l.status == alvo]
+    chaves = {l.chave for l in visiveis}
+    vendas = [v for l in visiveis for v in grupos.get(l.chave, [])]
+    return visiveis, [i for i in insights if i.id in chaves], vendas
+
+
+def _nao_identificado(nivel: NivelCampanha, sem: list[VendaCampanha]) -> LinhaCampanha:
+    """Vendas do pai aberto que não dizem de qual conjunto/anúncio vieram."""
+    rotulo = f"{_ROTULO_NIVEL[nivel]} não identificado"
+    return _linha(CHAVE_NAO_IDENTIFICADO, rotulo, None, sem, _SEM_REGUA, situacao="neutra")
+
+
 def montar_painel(
     inicio: date,
     fim: date,
@@ -418,31 +472,37 @@ def montar_painel(
     escopo: list[VendaCampanha],
     ref_global: Referencia,
     aviso: str | None = None,
+    status: dict[str, str] | None = None,
+    filtro: FiltroStatus = "todas",
 ) -> PainelCampanhas:
-    """`escopo` = vendas do perpétuo (nível campanha) ou do pai aberto."""
+    """`escopo` = vendas do perpétuo (nível campanha) ou do pai aberto. `status` =
+    {id: effective_status} do Meta; None = não informado, e o filtro não vale."""
     topo = nivel == "campanha"
     grupos, sem = agrupar(escopo, nivel, montar_indice(insights, escopo, nivel))
     cob = cobertura(len(escopo), _identificadas(escopo) if topo else len(escopo) - len(sem))
-    ref = Referencia(
-        ref_global.cpa_medio, ref_global.confiavel and cob.confiavel, tem_gasto=aviso is None
-    )
-    linhas = montar_linhas(insights, grupos, nivel, ref)
-    if sem and not topo:
-        rotulo = f"{_ROTULO_NIVEL[nivel]} não identificado"
-        linhas.append(_linha(CHAVE_NAO_IDENTIFICADO, rotulo, None, sem, _SEM_REGUA, situacao="neutra"))
-    gasto_total = somar_insights(insights) if insights else None  # None = traço na tela
-    total = _linha(CHAVE_TOTAL, "Total", gasto_total, escopo, _SEM_REGUA, situacao="neutra")
+    ref = ref_global.do_escopo(cob.confiavel, tem_gasto=aviso is None)
+    linhas = montar_linhas(insights, grupos, nivel, ref, status)
+    tem_meta = bool(insights)  # sem nada do Meta o total mostra traço, não R$ 0,00
+    filtro = filtro if status is not None else "todas"
+    if filtro != "todas":
+        linhas, insights, escopo = _recorte(linhas, insights, grupos, filtro)
+        sem = []  # venda fora das campanhas não tem status: sai da lista e do total
+    elif sem and not topo:
+        linhas.append(_nao_identificado(nivel, sem))
+    gasto_total = somar_insights(insights) if tem_meta else None
     return PainelCampanhas(
         inicio=inicio,
         fim=fim,
         nivel=nivel,
         linhas=linhas,
-        total=total,
+        total=_linha(CHAVE_TOTAL, "Total", gasto_total, escopo, _SEM_REGUA, situacao="neutra"),
         fora=linhas_fora(sem) if topo else [],
         cobertura=cob,
         cpa_medio=ref.cpa_medio,
         meta_ok=aviso is None,
         aviso=aviso,
+        status_ok=status is not None,
+        filtro_status=filtro,
     )
 
 
@@ -521,6 +581,27 @@ class FonteMeta:
         await cache_externo.gravar(self.db, novos, ttl_janela(self.fim))
         return [linha for bloco in (*em_cache.values(), *novos.values()) for linha in bloco]
 
+    async def status(self, nivel: NivelCampanha, pais: list[str]) -> dict[str, str] | None:
+        """{id: effective_status} dos itens do nível: campanhas das contas do
+        perpétuo, ou filhos do pai aberto. None = o Meta não informou (fora
+        do ar, pai que não é id do Meta, erro): as linhas ficam sem status."""
+        if self.aviso or any(not pai.isdigit() for pai in pais):
+            return None
+        donos = [pais[-1]] if pais else sorted({conta for conta, _ in self.pares})
+        nivel_meta = _NIVEL_META[nivel]
+        chaves = {f"{PREFIXO_CACHE_STATUS}{nivel_meta}|{dono}": dono for dono in donos}
+        em_cache = await cache_externo.ler(self.db, list(chaves))
+        faltando = [(chave, dono) for chave, dono in chaves.items() if chave not in em_cache]
+        try:
+            respostas = await asyncio.gather(
+                *(meta_ads_service.puxar_status(dono, nivel_meta) for _, dono in faltando)
+            )
+        except MetaAdsErro:
+            return None
+        novos = {chave: resposta for (chave, _), resposta in zip(faltando, respostas)}
+        await cache_externo.gravar(self.db, novos, TTL_STATUS)
+        return {id_: s for mapa in (*em_cache.values(), *novos.values()) for id_, s in mapa.items()}
+
     def _chave(self, par: tuple[str, str | None], nivel_meta: NivelMeta, pais: list[str]) -> str:
         conta, filtro = par
         partes = [
@@ -581,9 +662,10 @@ async def painel_campanhas(
     nivel: NivelCampanha = "campanha",
     campanha: str | None = None,
     conjunto: str | None = None,
+    status: FiltroStatus = "todas",
 ) -> PainelCampanhas | None:
     """Painel de um nível. None = perpétuo não existe. ValueError = faltou
-    dizer qual pai abrir."""
+    dizer qual pai abrir. `status` filtra as linhas do nível pedido."""
     pais = pais_do_nivel(nivel, campanha, conjunto)
     perp = await db.get(Perpetuo, perpetuo_id)
     ctx = await luzi_dados_service.carregar_contexto(db, perpetuo_id)
@@ -596,4 +678,5 @@ async def painel_campanhas(
     insights = await fonte.insights(nivel, pais)
     if ref is None:
         ref = referencia(vendas, insights)
-    return montar_painel(inicio, fim, nivel, insights, escopo, ref, fonte.aviso)
+    ligados = await fonte.status(nivel, pais)
+    return montar_painel(inicio, fim, nivel, insights, escopo, ref, fonte.aviso, ligados, status)

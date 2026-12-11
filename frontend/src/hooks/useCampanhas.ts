@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { extrairErro } from '@/lib/erro'
 import { perpetuosService } from '@/services/perpetuosService'
-import type { PainelCampanhas } from '@/types'
+import type { FiltroStatusCampanha, PainelCampanhas } from '@/types'
 
 /** Filhos de uma linha aberta (conjuntos de uma campanha ou anúncios de um
  * conjunto). */
@@ -17,10 +17,45 @@ const SEPARADOR = '\u001f'
 /** Caminho até a linha: [campanha] ou [campanha, conjunto] (as `chave`s). */
 export const chaveDoCaminho = (caminho: string[]) => caminho.join(SEPARADOR)
 
+export const FILTROS_STATUS_CAMPANHA: FiltroStatusCampanha[] = ['todas', 'ativas', 'desativadas']
+
+const CHAVE_FILTRO_STATUS = 'launchmetrics:perpetuo:campanhas-status'
+
+/** Filtro "todas / ativas / desativadas" da aba Campanhas. Fica salvo no
+ * navegador e vale pra todos os perpétuos. */
+export function useFiltroStatusCampanhas() {
+  const [status, setStatus] = useState<FiltroStatusCampanha>(() => {
+    try {
+      const salvo = localStorage.getItem(CHAVE_FILTRO_STATUS)
+      return FILTROS_STATUS_CAMPANHA.find((f) => f === salvo) ?? 'todas'
+    } catch {
+      return 'todas' // sem localStorage (aba anônima etc.)
+    }
+  })
+
+  const mudarStatus = (novo: FiltroStatusCampanha) => {
+    setStatus(novo)
+    try {
+      localStorage.setItem(CHAVE_FILTRO_STATUS, novo)
+    } catch {
+      // a escolha só não fica salva
+    }
+  }
+
+  return { status, mudarStatus }
+}
+
 /** Dados da aba Campanhas: o painel do período e os filhos das linhas que
- * o usuário abriu (buscados só quando abre). Trocar o período ou atualizar
- * recarrega o painel e fecha as linhas abertas. */
-export function useCampanhas(perpetuoId: string, inicio?: string, fim?: string) {
+ * o usuário abriu (buscados só quando abre). Trocar o período, o filtro de
+ * status ou atualizar recarrega o painel e fecha as linhas abertas. O filtro
+ * vale pra lista de campanhas: dentro de uma campanha aberta aparecem todos
+ * os conjuntos e anúncios, cada um com o seu status. */
+export function useCampanhas(
+  perpetuoId: string,
+  inicio?: string,
+  fim?: string,
+  status: FiltroStatusCampanha = 'todas',
+) {
   const [painel, setPainel] = useState<PainelCampanhas | null>(null)
   const [carregando, setCarregando] = useState(true)
   const [erro, setErro] = useState('')
@@ -35,14 +70,14 @@ export function useCampanhas(perpetuoId: string, inicio?: string, fim?: string) 
     setErro('')
     setFilhos({})
     try {
-      const p = await perpetuosService.campanhas(perpetuoId, inicio, fim)
+      const p = await perpetuosService.campanhas(perpetuoId, inicio, fim, {}, status)
       if (carga === cargaRef.current) setPainel(p)
     } catch (e) {
       if (carga === cargaRef.current) setErro(extrairErro(e))
     } finally {
       if (carga === cargaRef.current) setCarregando(false)
     }
-  }, [perpetuoId, inicio, fim])
+  }, [perpetuoId, inicio, fim, status])
 
   useEffect(() => {
     carregar()

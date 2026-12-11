@@ -11,6 +11,22 @@ export const COR_SITUACAO: Record<SituacaoCampanha, string | null> = {
   neutra: null,
 }
 
+/** Cor de quem está ligado no Meta (o roxo do dash: o verde já é "lucrativa"). */
+const COR_LIGADA = '#7C6AF7'
+
+/** Bolinha de status: cheia = ligada no Meta agora; vazada = desligada. */
+export function pontoStatus(ligada: boolean): CSSProperties {
+  return {
+    flex: '0 0 8px',
+    width: 8,
+    height: 8,
+    boxSizing: 'border-box',
+    borderRadius: '50%',
+    background: ligada ? COR_LIGADA : 'transparent',
+    border: `1.5px solid ${ligada ? COR_LIGADA : 'var(--text-faint)'}`,
+  }
+}
+
 /** Nome + 10 colunas de número. */
 export const GRADE_CAMPANHAS = 'minmax(340px, 3.6fr) repeat(10, minmax(76px, 1fr))'
 export const LARGURA_MINIMA_CAMPANHAS = 1220

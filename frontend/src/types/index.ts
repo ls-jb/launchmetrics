@@ -630,6 +630,9 @@ export type NivelCampanha = 'campanha' | 'conjunto' | 'anuncio'
 export type SituacaoCampanha = 'lucrativa' | 'abaixo' | 'sem_venda' | 'neutra'
 
 export type MotivoForaCampanha = 'codigo_externo' | 'outro_canal' | 'sem_origem'
+/** Ligada ou desligada no Meta agora (não no período). */
+export type StatusCampanha = 'ativa' | 'desativada'
+export type FiltroStatusCampanha = 'todas' | 'ativas' | 'desativadas'
 
 export interface LinhaCampanha {
   /** Identifica a linha pra abrir os filhos (id do Meta ou `nome:<nome>`). */
@@ -661,6 +664,8 @@ export interface LinhaCampanha {
   roas: number | null
   situacao: SituacaoCampanha
   expansivel: boolean
+  /** null = o Meta não informou, ou a linha só existe nas vendas. */
+  status: StatusCampanha | null
 }
 
 export interface LinhaForaCampanha {
@@ -694,6 +699,11 @@ export interface PainelCampanhas {
   meta_ok: boolean
   /** Mensagem pronta quando o Meta não respondeu ou não está configurado. */
   aviso: string | null
+  /** O Meta informou quem está ligado. false = filtro por status não vale. */
+  status_ok: boolean
+  /** Filtro que o backend aplicou de fato. Diferente de 'todas', a lista e
+   * o total são só dessas linhas e `fora` vem vazio. */
+  filtro_status: FiltroStatusCampanha
 }
 
 export interface LancamentoPagoOferta {

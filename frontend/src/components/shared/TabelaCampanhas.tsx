@@ -2,7 +2,13 @@ import { Fragment, type CSSProperties, type ReactNode } from 'react'
 
 import { chaveDoCaminho, type FilhosCampanha } from '@/hooks/useCampanhas'
 import { formatBRL, formatBRLPreciso, formatNum, formatTaxa } from '@/lib/tokens'
-import type { LinhaCampanha, LinhaForaCampanha, PainelCampanhas } from '@/types'
+import type {
+  FiltroStatusCampanha,
+  LinhaCampanha,
+  LinhaForaCampanha,
+  PainelCampanhas,
+  StatusCampanha,
+} from '@/types'
 
 import {
   LARGURA_MINIMA_CAMPANHAS,
@@ -10,6 +16,7 @@ import {
   celulaNumeroCampanha,
   corDaLinha,
   linhaCampanha,
+  pontoStatus,
 } from './campanhasEstilos'
 import { botaoSecundarioVsl, rotuloGrupo } from './vslEstilos'
 
@@ -36,6 +43,22 @@ const CHAVE_NAO_IDENTIFICADO = 'nao-identificado'
 const TRACO = '—'
 const FRACO = 'var(--text-faint)'
 const MESMA_CONTA = 'Mesma conta dos blocos do topo.'
+
+/** Como a linha de total e o aviso de lista vazia chamam cada filtro. */
+const TEXTO_FILTRO: Record<FiltroStatusCampanha, { total: string; vazio: string }> = {
+  todas: {
+    total: 'Total do período',
+    vazio: 'Nenhuma campanha com gasto ou venda no período.',
+  },
+  ativas: {
+    total: 'Total das ativas',
+    vazio: 'Nenhuma campanha ativa no Meta teve gasto ou venda no período.',
+  },
+  desativadas: {
+    total: 'Total das desativadas',
+    vazio: 'Nenhuma campanha desativada no Meta teve gasto ou venda no período.',
+  },
+}
 
 const duasCasas = new Intl.NumberFormat('pt-BR', {
   minimumFractionDigits: 2,
@@ -173,10 +196,10 @@ export function TabelaCampanhas({
     <div style={{ overflowX: 'auto' }}>
       <div style={{ minWidth: LARGURA_MINIMA_CAMPANHAS, display: 'grid', gap: 4 }}>
         <Cabecalho ordem={ordem} onOrdenar={onOrdenar} />
-        <LinhaTotal linha={painel.total} />
+        <LinhaTotal linha={painel.total} rotulo={TEXTO_FILTRO[painel.filtro_status].total} />
         <Linhas linhas={painel.linhas} caminho={[]} ctx={ctx} />
         {painel.linhas.length === 0 && (
-          <p style={mensagem}>Nenhuma campanha com gasto ou venda no período.</p>
+          <p style={mensagem}>{TEXTO_FILTRO[painel.filtro_status].vazio}</p>
         )}
         <ForaDasCampanhas fora={painel.fora} />
       </div>
@@ -315,9 +338,13 @@ function ItemLinha({
   onAlternar: () => void
 }) {
   const detalhe = detalheSemMeta(linha, metaOk)
+  const desligada = linha.status === 'desativada'
   const nome = (
     <span style={{ minWidth: 0, display: 'grid' }}>
-      <span style={nomeDaLinha} title={linha.nome}>
+      <span
+        style={{ ...nomeDaLinha, color: desligada ? 'var(--text-muted)' : undefined }}
+        title={linha.nome}
+      >
         {linha.nome}
       </span>
       {detalhe && <span style={{ fontSize: 11, color: FRACO }}>{detalhe}</span>}
@@ -329,11 +356,13 @@ function ItemLinha({
         {linha.expansivel ? (
           <button type="button" onClick={onAlternar} aria-expanded={aberta} style={botaoAbrir}>
             <Seta aberta={aberta} />
+            <PontoStatus status={linha.status} />
             {nome}
           </button>
         ) : (
           <span style={{ ...botaoAbrir, cursor: 'default' }}>
             <span style={{ flex: `0 0 ${TAMANHO_SETA}px` }} />
+            <PontoStatus status={linha.status} />
             {nome}
           </span>
         )}
@@ -367,6 +396,25 @@ function Seta({ aberta }: { aberta: boolean }) {
   )
 }
 
+/** Ligada ou desligada no Meta agora. Sem status (linha que só existe nas
+ * vendas, ou o Meta não informou) não desenha nada. */
+function PontoStatus({ status }: { status: StatusCampanha | null }) {
+  if (!status) return null
+  const ligada = status === 'ativa'
+  return (
+    <span
+      role="img"
+      aria-label={ligada ? 'Ativa' : 'Desativada'}
+      title={
+        ligada
+          ? 'Ligada no Meta agora.'
+          : 'Desligada no Meta agora: pausada, arquivada ou com a campanha/conjunto de cima desligado.'
+      }
+      style={pontoStatus(ligada)}
+    />
+  )
+}
+
 /** Linha que só existe nas vendas: explica por que não tem número do Meta. */
 function detalheSemMeta(linha: LinhaCampanha, metaOk: boolean): string {
   if (linha.no_meta || linha.chave === CHAVE_NAO_IDENTIFICADO) return ''
@@ -375,10 +423,10 @@ function detalheSemMeta(linha: LinhaCampanha, metaOk: boolean): string {
   return ['sem gasto no Meta no período', canal].filter(Boolean).join(' · ')
 }
 
-function LinhaTotal({ linha }: { linha: LinhaCampanha }) {
+function LinhaTotal({ linha, rotulo }: { linha: LinhaCampanha; rotulo: string }) {
   return (
     <div style={{ ...linhaCampanha, background: 'var(--surface-2)', fontWeight: 700 }}>
-      <span style={{ paddingLeft: 24 }}>Total do período</span>
+      <span style={{ paddingLeft: 24 }}>{rotulo}</span>
       {COLUNAS.map((c) => (
         <span key={c.id} style={celulaNumeroCampanha}>
           {c.celula(linha)}

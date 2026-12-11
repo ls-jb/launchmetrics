@@ -243,6 +243,15 @@ def _params_insights(
     return params
 
 
+def _token_obrigatorio() -> str:
+    token = _token()
+    if not token:
+        raise MetaNaoConfigurado(
+            "O token do Meta (META_ACCESS_TOKEN) não está configurado neste servidor."
+        )
+    return token
+
+
 def _mensagem_erro(resp: httpx.Response) -> str:
     try:
         detalhe = (resp.json().get("error") or {}).get("message") or ""
@@ -261,14 +270,14 @@ async def _baixar_paginas(url: str, params: dict[str, str]) -> list[dict[str, An
             while proxima:
                 resp = await cli.get(proxima, params=params)
                 if resp.status_code >= 400:
-                    logger.error("Meta API %s em insights: %s", resp.status_code, resp.text[:300])
+                    logger.error("Meta API %s: %s", resp.status_code, resp.text[:300])
                     raise MetaAdsErro(_mensagem_erro(resp))
                 payload = resp.json()
                 linhas.extend(payload.get("data") or [])
                 proxima = (payload.get("paging") or {}).get("next")
                 params = {}  # a query já vem na URL "next"
     except httpx.HTTPError as e:
-        logger.warning("Meta sem resposta em insights: %s", type(e).__name__)
+        logger.warning("Meta sem resposta: %s", type(e).__name__)
         raise MetaAdsErro("O Meta não respondeu. Tente de novo em instantes.") from e
     return linhas
 
@@ -292,11 +301,7 @@ async def puxar_insights(
     Diferente de `puxar_gasto_por_dia`, falha vira `MetaAdsErro`: a tela
     precisa distinguir "o Meta não respondeu" de "não houve gasto".
     """
-    token = _token()
-    if not token:
-        raise MetaNaoConfigurado(
-            "O token do Meta (META_ACCESS_TOKEN) não está configurado neste servidor."
-        )
+    token = _token_obrigatorio()
     if fim < inicio:
         return []
     params = _params_insights(token, inicio, fim, nivel, campanha_id, conjunto_id)
@@ -305,3 +310,38 @@ async def puxar_insights(
     if not filtro:
         return linhas
     return [l for l in linhas if filtro in (l.get("campaign_name") or "").lower()]
+
+
+# ============================================================
+# Ligado / desligado (filtro "ativas e desativadas" da aba "Campanhas")
+# ============================================================
+_ARESTA_STATUS: dict[str, str] = {"campaign": "campaigns", "adset": "adsets", "ad": "ads"}
+
+STATUS_DESLIGADO = frozenset({"PAUSED", "CAMPAIGN_PAUSED", "ADSET_PAUSED", "ARCHIVED", "DELETED"})
+"""`effective_status` de quem está desligado — por si ou porque o pai
+(campanha ou conjunto) está. Os demais (ACTIVE, em análise, com problema de
+entrega…) contam como ligado: o botão está ligado no gerenciador."""
+
+
+def esta_ligado(effective_status: str) -> bool:
+    return effective_status.strip().upper() not in STATUS_DESLIGADO
+
+
+async def puxar_status(dono: str, nivel: NivelMeta) -> dict[str, str]:
+    """
+    {id: effective_status} dos itens de `nivel` que pertencem a `dono`: a
+    conta de anúncios (campanhas), a campanha (conjuntos) ou o conjunto
+    (anúncios). É o estado de AGORA, não o do período.
+
+    Arquivados e excluídos não vêm (o Meta não lista por padrão). Falha vira
+    `MetaAdsErro`, como em `puxar_insights`.
+    """
+    token = _token_obrigatorio()
+    alvo = _act(dono) if nivel == "campaign" else dono
+    params = {"fields": "id,effective_status", "limit": "500", "access_token": token}
+    linhas = await _baixar_paginas(f"{BASE_URL}/{alvo}/{_ARESTA_STATUS[nivel]}", params)
+    return {
+        str(l["id"]): str(l["effective_status"])
+        for l in linhas
+        if l.get("id") and l.get("effective_status")
+    }

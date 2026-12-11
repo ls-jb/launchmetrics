@@ -192,6 +192,12 @@ function DetalhePerpetuo({
   // Estado do filtro de data — só commita quando muda
   const [inicio, setInicio] = useState<string | undefined>(undefined)
   const [fim, setFim] = useState<string | undefined>(undefined)
+  // Um período só pra página inteira: o filtro do topo e o da aba Campanhas
+  // chamam isto.
+  const mudarPeriodo = (novoInicio: string, novoFim: string) => {
+    setInicio(novoInicio)
+    setFim(novoFim)
+  }
 
   // Modais
   const [modalOferta, setModalOferta] = useState(false)
@@ -496,10 +502,8 @@ function DetalhePerpetuo({
         <FiltroData
           inicioInicial={completo.inicio}
           fimInicial={completo.fim}
-          onChange={(i, f) => {
-            setInicio(i)
-            setFim(f)
-          }}
+          inicioMaximo={completo.perpetuo.data_inicio}
+          onChange={mudarPeriodo}
         />
       </div>
 
@@ -651,7 +655,13 @@ function DetalhePerpetuo({
 
       {/* Campanhas (Meta × vendas do nosso rastreamento) — mesmo período */}
       {aba === 'campanhas' && (
-        <AbaCampanhas perpetuoId={perpetuoId} inicio={completo.inicio} fim={completo.fim} />
+        <AbaCampanhas
+          perpetuoId={perpetuoId}
+          inicio={completo.inicio}
+          fim={completo.fim}
+          inicioMaximo={completo.perpetuo.data_inicio}
+          onMudarPeriodo={mudarPeriodo}
+        />
       )}
 
       <Modal
