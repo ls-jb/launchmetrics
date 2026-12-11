@@ -27,6 +27,23 @@ período e não está no ar: pausada (por si ou pelo pai), arquivada…"""
 FiltroStatus = Literal["todas", "ativas", "desativadas"]
 
 
+class AtribuicaoMeta(BaseModel):
+    """O que o próprio Meta marcou pra linha: atribuição dele, não venda
+    nossa. Só vem quando o nosso rastreamento não ligou nenhuma venda à
+    linha num período de rastreamento incompleto — a tela mostra no lugar
+    do zero, marcado como número do Meta. Nunca entra nas somas."""
+
+    compras: int
+    valor: Money | None = None
+    """Valor das compras segundo o Meta. None = o Meta não informou."""
+    faturamento_liquido: Money | None = None
+    """Valor − Taxa Hotmart (4% + R$ 1 por compra), a conta da coluna."""
+    cpa: Money | None = None
+    """(Gasto + Taxa Meta) ÷ compras do Meta."""
+    roas: Money | None = None
+    """Líquido ÷ (gasto + Taxa Meta). None sem o valor das compras."""
+
+
 class LinhaCampanha(BaseModel):
     chave: str
     """Identifica a linha pra abrir os filhos: o id do Meta quando existe;
@@ -65,6 +82,10 @@ class LinhaCampanha(BaseModel):
     """(Gasto + Taxa Meta) ÷ vendas front."""
     roas: Money | None = None
     """Líquido ÷ (gasto + Taxa Meta). None sem gasto."""
+
+    atribuicao_meta: AtribuicaoMeta | None = None
+    """Preenchido só quando os campos acima estão zerados por falta de
+    rastreamento (ver `AtribuicaoMeta`). Eles continuam com o número real."""
 
     situacao: SituacaoLinha
     expansivel: bool

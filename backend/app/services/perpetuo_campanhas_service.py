@@ -18,6 +18,10 @@ Regras:
   verde vale — o resto seria julgar campanha com venda faltando.
 - Se o Meta falhar (ou faltar token/conta), o painel sai assim mesmo, só
   com as vendas, sem cor nenhuma, e leva um aviso.
+- Vendas pelo Meta: com o rastreamento incompleto, a linha com gasto em que
+  não achamos venda nenhuma leva junto o que o Meta marcou
+  (`atribuicao_meta`), pra tela não ficar em branco. É atribuição do Meta,
+  não venda nossa: não entra nas somas nem pinta a linha.
 - Ativa / desativada: o estado de AGORA no Meta, não o do período. Ativa =
   ativa no Meta e veiculou nos últimos dias (`DIAS_ATIVOS`); desativada =
   teve gasto no período e não está ativa (pausada, arquivada, sem
@@ -43,6 +47,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Perpetuo
 from app.schemas.perpetuo_campanhas import (
+    AtribuicaoMeta,
     CoberturaCampanhas,
     FiltroStatus,
     LinhaCampanha,
@@ -83,7 +88,7 @@ PREFIXO_NOME = "nome:"
 CHAVE_NAO_IDENTIFICADO = "nao-identificado"
 CHAVE_TOTAL = "total"
 RETICENCIAS = "…"
-PREFIXO_CACHE = "meta:insights:v1:"
+PREFIXO_CACHE = "meta:insights:v2:"  # v2: a resposta guardada traz `action_values`
 PREFIXO_CACHE_ATIVOS = "meta:ativos:v2:"
 TTL_STATUS = timedelta(minutes=10)
 """Ligar/desligar muda a qualquer hora: o status não fica guardado mais que isso."""
@@ -271,6 +276,31 @@ def _taxas_do_meta(meta: LinhaInsight) -> dict[str, Decimal | None]:
     }
 
 
+def atribuicao_do_meta(
+    meta: LinhaInsight, vendas_nossas: int, ref: Referencia
+) -> AtribuicaoMeta | None:
+    """O que o Meta marcou, pra linha não ficar em branco. Só com o
+    rastreamento incompleto e nenhuma venda nossa na linha: com ele
+    confiável, zero é zero de verdade (o Meta atribui venda errado). A conta
+    é a da linha, trocando as nossas vendas pelas compras do Meta."""
+    if ref.confiavel or vendas_nossas or meta.compras <= 0:
+        return None
+    custo = custo_de_midia(meta.gasto)
+    tem_valor = meta.valor_compras > 0
+    liquido = (
+        meta.valor_compras - calcular_taxa_hotmart(meta.valor_compras, meta.compras)
+        if tem_valor
+        else None
+    )
+    return AtribuicaoMeta(
+        compras=meta.compras,
+        valor=meta.valor_compras if tem_valor else None,
+        faturamento_liquido=liquido,
+        cpa=dividir(custo, meta.compras),
+        roas=dividir(liquido, custo) if liquido is not None else None,
+    )
+
+
 def _linha(
     chave: str,
     nome: str,
@@ -306,6 +336,7 @@ def _linha(
         faturamento_liquido=liquido,
         cpa=dividir(custo, front),
         roas=roas,
+        atribuicao_meta=atribuicao_do_meta(meta, len(vendas), ref),
         situacao=situacao or classificar(len(vendas), roas, custo, ref),
         expansivel=expansivel,
     )
@@ -321,6 +352,7 @@ def somar_insights(insights: list[LinhaInsight]) -> LinhaInsight:
         visualizacoes_pagina=sum(i.visualizacoes_pagina for i in insights),
         checkouts=sum(i.checkouts for i in insights),
         compras=sum(i.compras for i in insights),
+        valor_compras=sum((i.valor_compras for i in insights), _ZERO),
     )
 
 
@@ -473,6 +505,14 @@ def _nao_identificado(nivel: NivelCampanha, sem: list[VendaCampanha]) -> LinhaCa
     return _linha(CHAVE_NAO_IDENTIFICADO, rotulo, None, sem, _SEM_REGUA, situacao="neutra")
 
 
+def _total(
+    gasto: LinhaInsight | None, escopo: list[VendaCampanha], ref: Referencia
+) -> LinhaCampanha:
+    """Linha de total. Nunca é pintada: `ref` só decide se ela leva o número
+    do Meta (ver `atribuicao_do_meta`)."""
+    return _linha(CHAVE_TOTAL, "Total", gasto, escopo, ref, situacao="neutra")
+
+
 def montar_painel(
     inicio: date,
     fim: date,
@@ -504,7 +544,7 @@ def montar_painel(
         fim=fim,
         nivel=nivel,
         linhas=linhas,
-        total=_linha(CHAVE_TOTAL, "Total", gasto_total, escopo, _SEM_REGUA, situacao="neutra"),
+        total=_total(gasto_total, escopo, ref),
         fora=linhas_fora(sem) if topo else [],
         cobertura=cob,
         cpa_medio=ref.cpa_medio,

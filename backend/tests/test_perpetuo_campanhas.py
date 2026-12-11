@@ -12,6 +12,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from app.schemas.perpetuo_campanhas import AtribuicaoMeta
 from app.services import meta_ads_service as meta
 from app.services import perpetuo_campanhas_service as svc
 from app.services import vturb_service as vturb
@@ -74,6 +75,10 @@ BRUTA = {
         {"action_type": "purchase", "value": "7"},
         {"action_type": "omni_purchase", "value": "8"},
     ],
+    "action_values": [
+        {"action_type": "purchase", "value": "1379.00"},
+        {"action_type": "omni_purchase", "value": "1576.00"},
+    ],
 }
 
 
@@ -88,6 +93,7 @@ def test_normaliza_insight_sem_somar_acoes_repetidas():
         visualizacoes_pagina=300,
         checkouts=40,  # a versão do pixel (38) é a mesma ação, não soma
         compras=8,  # omni_purchase vem antes de purchase
+        valor_compras=Decimal("1576.00"),  # o valor é o da mesma ação
     )
 
 
@@ -413,6 +419,82 @@ def test_periodo_sem_venda_tem_cobertura_cheia():
     painel = _painel([_insight(CAMP_A, "[DS] VENDAS 01", "100")], [])
     assert (painel.cobertura.pct, painel.cobertura.confiavel) == (Decimal("1"), True)
     assert (painel.fora, painel.cpa_medio) == ([], None)
+
+
+# ============================================================
+# O que o Meta marcou (quando o nosso rastreamento não achou venda)
+# ============================================================
+def _so_ratoeira(quantas: int = 9) -> list[VendaCampanha]:
+    """Período em que as vendas chegaram só com o código da Ratoeira."""
+    return [_venda({"sck": RATOEIRA}) for _ in range(quantas)]
+
+
+def _com_compras(id_: str, gasto: str, compras: int, valor: str = "0") -> LinhaInsight:
+    return _insight(id_, f"[DS] {id_[-2:]}", gasto, compras=compras, valor_compras=Decimal(valor))
+
+
+def test_linha_sem_venda_nossa_leva_o_que_o_meta_marcou():
+    painel = _painel([_com_compras(CAMP_B, "200", 4, "400")], _so_ratoeira())
+    linha = _por_chave(painel)[CAMP_B]
+
+    custo = Decimal("225")  # 200 + 12,5%
+    assert linha.atribuicao_meta == AtribuicaoMeta(
+        compras=4,
+        valor=Decimal("400"),
+        faturamento_liquido=Decimal("380"),  # 400 − (4% de 400 + R$ 1 × 4)
+        cpa=custo / 4,
+        roas=Decimal("380") / custo,
+    )
+    # os números do nosso rastreamento continuam os reais, e a linha não é pintada
+    assert (linha.vendas_total, linha.faturamento_liquido, linha.cpa) == (0, Decimal("0"), None)
+    assert linha.situacao == "neutra"
+    assert painel.total.atribuicao_meta is None  # o total tem as 9 vendas reais do período
+
+
+def test_com_rastreamento_confiavel_o_zero_e_de_verdade():
+    insights = [_insight(CAMP_A, "[DS] VENDAS 01", "100"), _com_compras(CAMP_B, "100", 4, "400")]
+    painel = _painel(insights, [_da_campanha_a() for _ in range(4)])
+
+    assert painel.cobertura.confiavel
+    linha = _por_chave(painel)[CAMP_B]
+    assert (linha.atribuicao_meta, linha.situacao) == (None, "sem_venda")
+
+
+def test_linha_com_venda_nossa_nao_troca_pelo_numero_do_meta():
+    insights = [_com_compras(CAMP_A, "100", 7, "700"), _com_compras(CAMP_B, "100", 0)]
+    linhas = _por_chave(_painel(insights, [*_so_ratoeira(), _da_campanha_a()]))
+
+    assert (linhas[CAMP_A].vendas_total, linhas[CAMP_A].atribuicao_meta) == (1, None)
+    assert linhas[CAMP_B].atribuicao_meta is None  # o Meta também não marcou nada
+
+
+def test_meta_sem_o_valor_das_compras_preenche_so_vendas_e_cpa():
+    painel = _painel([_com_compras(CAMP_B, "200", 4)], _so_ratoeira())
+    marcado = _por_chave(painel)[CAMP_B].atribuicao_meta
+
+    assert (marcado.compras, marcado.cpa) == (4, Decimal("56.25"))  # 225 ÷ 4
+    assert (marcado.valor, marcado.faturamento_liquido, marcado.roas) == (None, None, None)
+
+
+def test_total_do_filtro_sem_venda_nossa_soma_o_que_o_meta_marcou():
+    insights = [_com_compras(CAMP_A, "100", 3, "300"), _com_compras(CAMP_B, "100", 2, "200")]
+    vendas = _so_ratoeira()
+    ref = svc.referencia(vendas, insights)
+    ativas = svc.montar_painel(
+        INICIO, FIM, "campanha", insights, vendas, ref, None, {CAMP_A, CAMP_B}, "ativas"
+    )
+
+    marcado = ativas.total.atribuicao_meta
+    assert (ativas.total.vendas_total, marcado.compras, marcado.valor) == (0, 5, Decimal("500"))
+    assert marcado.compras == sum(l.atribuicao_meta.compras for l in ativas.linhas)
+
+
+def test_conjuntos_de_campanha_sem_venda_nossa_tambem_levam_o_numero_do_meta():
+    incompleto = Referencia(cpa_medio=Decimal("100"), confiavel=False)
+    painel = _painel([_com_compras(CONJ_A1, "60", 2, "200")], [], nivel="conjunto", ref=incompleto)
+
+    assert painel.linhas[0].atribuicao_meta.compras == 2
+    assert painel.total.atribuicao_meta.compras == 2
 
 
 # ============================================================

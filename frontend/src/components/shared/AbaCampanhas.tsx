@@ -11,7 +11,12 @@ import type { FiltroStatusCampanha, PainelCampanhas, SituacaoCampanha } from '@/
 import { BotaoAtualizar } from './BotaoAtualizar'
 import { COR_SITUACAO, avisoAtencao, pontoStatus } from './campanhasEstilos'
 import { FiltroData, estiloAtalhoFiltro } from './FiltroData'
-import { TabelaCampanhas, type ColunaCampanha, type OrdemCampanhas } from './TabelaCampanhas'
+import {
+  TabelaCampanhas,
+  numeroDoMeta,
+  type ColunaCampanha,
+  type OrdemCampanhas,
+} from './TabelaCampanhas'
 import { avisoErro, botaoSecundarioVsl, textoMudoVsl, tituloSecaoVsl } from './vslEstilos'
 
 const ROTULO_FILTRO_STATUS: Record<FiltroStatusCampanha, string> = {
@@ -154,6 +159,12 @@ function FiltroStatus({
   )
 }
 
+/** Alguma linha (ou o total) está mostrando o que o Meta marcou no lugar
+ * das vendas que o nosso rastreamento não achou. */
+function temNumeroDoMeta(painel: PainelCampanhas): boolean {
+  return Boolean(painel.total.atribuicao_meta) || painel.linhas.some((l) => l.atribuicao_meta)
+}
+
 /** Avisos que mudam a leitura da tabela: Meta fora do ar, filtro de status
  * que não pôde ser aplicado e rastreamento incompleto (quando só o verde é
  * pintado). */
@@ -183,6 +194,8 @@ function Avisos({
           {painel.meta_ok
             ? 'Com venda faltando, o ROAS de cada campanha aparece menor do que é, então só o verde está sendo pintado.'
             : 'Com venda faltando, as vendas de cada campanha aparecem menores do que são.'}
+          {temNumeroDoMeta(painel) &&
+            ' Onde o nosso rastreamento não achou nenhuma venda, a tabela mostra em itálico o que o Meta marcou: serve de referência, não é venda confirmada.'}
           {soRatoeira > 0 &&
             ` ${formatNum(soRatoeira)} ${soRatoeira === 1 ? 'venda chegou' : 'vendas chegaram'} só com o código da Ratoeira; isso se resolve quando o script lm-tag.js estiver na página de vendas.`}
         </div>
@@ -224,6 +237,11 @@ function Legenda({ painel }: { painel: PainelCampanhas }) {
             Desativada
           </span>
         </>
+      )}
+      {temNumeroDoMeta(painel) && (
+        <span>
+          <em style={numeroDoMeta}>12</em> em itálico: número do Meta, sem venda nossa na linha
+        </span>
       )}
     </div>
   )

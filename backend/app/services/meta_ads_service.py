@@ -133,7 +133,7 @@ _CAMPOS_NIVEL: dict[str, str] = {
     "adset": "campaign_id,campaign_name,adset_id,adset_name",
     "ad": "campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name",
 }
-_CAMPOS_METRICAS = "spend,impressions,inline_link_clicks,actions"
+_CAMPOS_METRICAS = "spend,impressions,inline_link_clicks,actions,action_values"
 
 # O Meta devolve a mesma ação com vários nomes (omni_*, pixel, sem prefixo)
 # e eles se sobrepõem: vale o primeiro que existir, nunca a soma.
@@ -171,6 +171,8 @@ class LinhaInsight:
     checkouts: int = 0
     compras: int = 0
     """Compras que o próprio Meta atribuiu — só pra comparar com as nossas."""
+    valor_compras: Decimal = Decimal("0")
+    """Valor dessas compras segundo o Meta (`action_values`). 0 = não informou."""
 
 
 def _act(ad_account_id: str) -> str:
@@ -189,16 +191,22 @@ def _inteiro(valor: Any) -> int:
     return int(_decimal(valor))
 
 
-def _acao(bruta: dict[str, Any], tipos: tuple[str, ...]) -> int:
-    """Valor da primeira ação de `tipos` presente na linha (0 se nenhuma)."""
-    acoes = bruta.get("actions")
+def _valor_da_acao(bruta: dict[str, Any], campo: str, tipos: tuple[str, ...]) -> Decimal:
+    """Valor da primeira ação de `tipos` presente em `campo` (0 se nenhuma).
+    `campo` = `actions` (quantas vezes) ou `action_values` (quanto valeu)."""
+    acoes = bruta.get(campo)
     if not isinstance(acoes, list):
-        return 0
+        return Decimal("0")
     valores = {a.get("action_type"): a.get("value") for a in acoes if isinstance(a, dict)}
     for tipo in tipos:
         if tipo in valores:
-            return _inteiro(valores[tipo])
-    return 0
+            return _decimal(valores[tipo])
+    return Decimal("0")
+
+
+def _acao(bruta: dict[str, Any], tipos: tuple[str, ...]) -> int:
+    """Quantas vezes a ação aconteceu (0 se não veio)."""
+    return int(_valor_da_acao(bruta, "actions", tipos))
 
 
 def normalizar_insight(bruta: dict[str, Any], nivel: NivelMeta) -> LinhaInsight | None:
@@ -215,6 +223,7 @@ def normalizar_insight(bruta: dict[str, Any], nivel: NivelMeta) -> LinhaInsight 
         visualizacoes_pagina=_acao(bruta, ACOES_PAGINA),
         checkouts=_acao(bruta, ACOES_CHECKOUT),
         compras=_acao(bruta, ACOES_COMPRA),
+        valor_compras=_valor_da_acao(bruta, "action_values", ACOES_COMPRA),
     )
 
 

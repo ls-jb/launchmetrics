@@ -634,6 +634,18 @@ export type MotivoForaCampanha = 'codigo_externo' | 'outro_canal' | 'sem_origem'
 export type StatusCampanha = 'ativa' | 'desativada'
 export type FiltroStatusCampanha = 'todas' | 'ativas' | 'desativadas'
 
+/** O que o próprio Meta marcou pra linha: atribuição dele, não venda nossa.
+ * O backend só manda quando o nosso rastreamento não achou venda nenhuma da
+ * linha num período de rastreamento incompleto. */
+export interface AtribuicaoMetaCampanha {
+  compras: number
+  /** Valor das compras segundo o Meta. null = o Meta não informou. */
+  valor: number | null
+  faturamento_liquido: number | null
+  cpa: number | null
+  roas: number | null
+}
+
 export interface LinhaCampanha {
   /** Identifica a linha pra abrir os filhos (id do Meta ou `nome:<nome>`). */
   chave: string
@@ -662,6 +674,9 @@ export interface LinhaCampanha {
   faturamento_liquido: number
   cpa: number | null
   roas: number | null
+  /** Quando vem, a tela mostra estes números (marcados como do Meta) no
+   * lugar das vendas zeradas. Os campos acima continuam os reais. */
+  atribuicao_meta: AtribuicaoMetaCampanha | null
   situacao: SituacaoCampanha
   expansivel: boolean
   /** null = o Meta não informou, ou a linha só existe nas vendas. */

@@ -43,6 +43,7 @@ const CHAVE_NAO_IDENTIFICADO = 'nao-identificado'
 const TRACO = '—'
 const FRACO = 'var(--text-faint)'
 const MESMA_CONTA = 'Mesma conta dos blocos do topo.'
+const EM_ITALICO = 'Em itálico: número do Meta, quando o nosso rastreamento não achou venda da linha.'
 
 /** Como a linha de total e o aviso de lista vazia chamam cada filtro. */
 const TEXTO_FILTRO: Record<FiltroStatusCampanha, { total: string; vazio: string }> = {
@@ -124,34 +125,70 @@ const COLUNAS: Coluna[] = [
   {
     id: 'vendas',
     titulo: 'Vendas',
-    dica: 'Vendas do produto principal que o NOSSO rastreamento ligou a esta linha. O "+N" são order bumps, upsells e downsells.',
-    valor: (l) => l.vendas_front,
-    celula: (l) => <Vendas front={l.vendas_front} total={l.vendas_total} />,
+    dica: `Vendas do produto principal que o NOSSO rastreamento ligou a esta linha. O "+N" são order bumps, upsells e downsells. ${EM_ITALICO}`,
+    valor: (l) => (l.atribuicao_meta ? l.atribuicao_meta.compras : l.vendas_front),
+    celula: (l) =>
+      l.atribuicao_meta ? (
+        <DoMeta detalhe="Compras que o Meta atribuiu a esta linha.">
+          {formatNum(l.atribuicao_meta.compras)}
+        </DoMeta>
+      ) : (
+        <Vendas front={l.vendas_front} total={l.vendas_total} />
+      ),
   },
   {
     id: 'cpa',
     titulo: 'CPA',
-    dica: `(Gasto + 12,5% de imposto) ÷ vendas do produto principal. ${MESMA_CONTA}`,
-    valor: (l) => l.cpa,
-    celula: (l) => (l.no_meta ? brl(l.cpa) : TRACO),
+    dica: `(Gasto + 12,5% de imposto) ÷ vendas do produto principal. ${MESMA_CONTA} ${EM_ITALICO}`,
+    valor: (l) => (l.atribuicao_meta ? l.atribuicao_meta.cpa : l.cpa),
+    celula: (l) => {
+      if (l.atribuicao_meta) {
+        return (
+          <DoMeta detalhe="(Gasto + 12,5% de imposto) ÷ compras que o Meta atribuiu.">
+            {brl(l.atribuicao_meta.cpa)}
+          </DoMeta>
+        )
+      }
+      return l.no_meta ? brl(l.cpa) : TRACO
+    },
   },
   {
     id: 'faturamento',
     titulo: 'Fat. líq.',
-    dica: `Valor das vendas − taxa da Hotmart (4% + R$ 1 por venda). ${MESMA_CONTA}`,
-    valor: (l) => l.faturamento_liquido,
-    celula: (l) => (
-      <span title={`Bruto: ${formatBRLPreciso(l.faturamento_bruto)}`}>
-        {formatBRL(l.faturamento_liquido)}
-      </span>
-    ),
+    dica: `Valor das vendas − taxa da Hotmart (4% + R$ 1 por venda). ${MESMA_CONTA} ${EM_ITALICO}`,
+    valor: (l) => (l.atribuicao_meta ? l.atribuicao_meta.faturamento_liquido : l.faturamento_liquido),
+    celula: (l) => {
+      const meta = l.atribuicao_meta
+      if (meta) {
+        return (
+          <DoMeta detalhe={`Valor das compras segundo o Meta (${brl(meta.valor)}) − taxa da Hotmart.`}>
+            {meta.faturamento_liquido === null ? TRACO : formatBRL(meta.faturamento_liquido)}
+          </DoMeta>
+        )
+      }
+      return (
+        <span title={`Bruto: ${formatBRLPreciso(l.faturamento_bruto)}`}>
+          {formatBRL(l.faturamento_liquido)}
+        </span>
+      )
+    },
   },
   {
     id: 'roas',
     titulo: 'ROAS',
-    dica: `Faturamento líquido ÷ (gasto + 12,5% de imposto). ${MESMA_CONTA}`,
-    valor: (l) => l.roas,
-    celula: (l) => <strong>{l.roas === null ? TRACO : duasCasas.format(l.roas)}</strong>,
+    dica: `Faturamento líquido ÷ (gasto + 12,5% de imposto). ${MESMA_CONTA} ${EM_ITALICO}`,
+    valor: (l) => (l.atribuicao_meta ? l.atribuicao_meta.roas : l.roas),
+    celula: (l) => {
+      const meta = l.atribuicao_meta
+      if (meta) {
+        return (
+          <DoMeta detalhe="Faturamento líquido pelo Meta ÷ (gasto + 12,5% de imposto).">
+            {meta.roas === null ? TRACO : duasCasas.format(meta.roas)}
+          </DoMeta>
+        )
+      }
+      return <strong>{l.roas === null ? TRACO : duasCasas.format(l.roas)}</strong>
+    },
   },
   {
     id: 'compras_meta',
@@ -436,6 +473,19 @@ function LinhaTotal({ linha, rotulo }: { linha: LinhaCampanha; rotulo: string })
   )
 }
 
+/** Número que veio do Meta e não do nosso rastreamento: itálico e mais
+ * apagado, pra ninguém confundir com venda confirmada. */
+function DoMeta({ detalhe, children }: { detalhe: string; children: ReactNode }) {
+  return (
+    <em
+      title={`Número do Meta, não do nosso rastreamento (que não achou venda desta linha no período). ${detalhe}`}
+      style={numeroDoMeta}
+    >
+      {children}
+    </em>
+  )
+}
+
 function Vendas({ front, total }: { front: number; total: number }) {
   const extras = total - front
   return (
@@ -515,6 +565,11 @@ const nomeDaLinha: CSSProperties = {
   overflowWrap: 'anywhere',
   lineHeight: 1.35,
   fontWeight: 600,
+}
+
+export const numeroDoMeta: CSSProperties = {
+  fontStyle: 'italic',
+  color: 'var(--text-muted)',
 }
 
 const TAMANHO_SETA = 16
