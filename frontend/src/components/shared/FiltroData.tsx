@@ -26,17 +26,30 @@ export function estiloAtalhoFiltro(ativo: boolean, travado = false): CSSProperti
   }
 }
 
-/** `dias` = quantos dias atrás começa; `ateDias` = quantos dias atrás
- * termina (0 = hoje). "Ontem" começa e termina ontem. */
-const ATALHOS: { label: string; dias: number; ateDias: number }[] = [
+interface Atalho {
+  label: string
+  /** Quantos dias atrás começa. */
+  dias: number
+  /** Quantos dias atrás termina (0 = hoje). "Ontem" começa e termina ontem. */
+  ateDias: number
+}
+
+const SETE_DIAS: Atalho = { label: '7 dias', dias: 6, ateDias: 0 }
+
+const ATALHOS: Atalho[] = [
   { label: 'Hoje', dias: 0, ateDias: 0 },
   { label: 'Ontem', dias: 1, ateDias: 1 },
-  { label: '7 dias', dias: 6, ateDias: 0 },
+  SETE_DIAS,
   { label: '30 dias', dias: 29, ateDias: 0 },
   { label: '90 dias', dias: 89, ateDias: 0 },
 ]
 
 const diasAtras = (dias: number) => format(subDays(new Date(), dias), 'yyyy-MM-dd')
+
+/** O período do atalho "7 dias", pra quem precisa dele como padrão. */
+export function periodoSeteDias(): { inicio: string; fim: string } {
+  return { inicio: diasAtras(SETE_DIAS.dias), fim: diasAtras(SETE_DIAS.ateDias) }
+}
 
 // Regex de YYYY-MM-DD completo. Datas parciais do input (ex: enquanto o
 // usuário digita "2026-06") devolvem string vazia e não são commitadas.

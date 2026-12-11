@@ -19,31 +19,10 @@ export const chaveDoCaminho = (caminho: string[]) => caminho.join(SEPARADOR)
 
 export const FILTROS_STATUS_CAMPANHA: FiltroStatusCampanha[] = ['todas', 'ativas', 'desativadas']
 
-const CHAVE_FILTRO_STATUS = 'launchmetrics:perpetuo:campanhas-status'
-
-/** Filtro "todas / ativas / desativadas" da aba Campanhas. Fica salvo no
- * navegador e vale pra todos os perpétuos. */
-export function useFiltroStatusCampanhas() {
-  const [status, setStatus] = useState<FiltroStatusCampanha>(() => {
-    try {
-      const salvo = localStorage.getItem(CHAVE_FILTRO_STATUS)
-      return FILTROS_STATUS_CAMPANHA.find((f) => f === salvo) ?? 'todas'
-    } catch {
-      return 'todas' // sem localStorage (aba anônima etc.)
-    }
-  })
-
-  const mudarStatus = (novo: FiltroStatusCampanha) => {
-    setStatus(novo)
-    try {
-      localStorage.setItem(CHAVE_FILTRO_STATUS, novo)
-    } catch {
-      // a escolha só não fica salva
-    }
-  }
-
-  return { status, mudarStatus }
-}
+/** Como a aba Campanhas entra: só o que está no ar agora. A escolha vale
+ * enquanto o perpétuo está aberto (quem guarda é a página); ao abrir de
+ * novo, volta pro padrão. */
+export const FILTRO_STATUS_PADRAO: FiltroStatusCampanha = 'ativas'
 
 /** Dados da aba Campanhas: o painel do período e os filhos das linhas que
  * o usuário abriu (buscados só quando abre). Trocar o período, o filtro de

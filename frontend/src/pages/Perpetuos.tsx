@@ -14,12 +14,13 @@ import { AbaCampanhas } from '@/components/shared/AbaCampanhas'
 import { AbasPerpetuo } from '@/components/shared/AbasPerpetuo'
 import { BlocosResumoPerpetuo } from '@/components/shared/BlocosResumoPerpetuo'
 import { BotaoAtualizar } from '@/components/shared/BotaoAtualizar'
-import { FiltroData } from '@/components/shared/FiltroData'
+import { FiltroData, periodoSeteDias } from '@/components/shared/FiltroData'
 import { GraficoPerpetuoDia } from '@/components/shared/GraficoPerpetuoDia'
 import { Modal } from '@/components/shared/Modal'
 import { SecaoVsl } from '@/components/shared/SecaoVsl'
-import { useAbasPerpetuo } from '@/hooks/useAbasPerpetuo'
+import { useAbasPerpetuo, type AbaPerpetuo } from '@/hooks/useAbasPerpetuo'
 import { useAutoRefresh } from '@/hooks/useAutoRefresh'
+import { FILTRO_STATUS_PADRAO } from '@/hooks/useCampanhas'
 import {
   COR_CATEGORIA_PERPETUO,
   ORDEM_CATEGORIAS_PERPETUO,
@@ -36,6 +37,7 @@ import {
 import { useAuthStore } from '@/store/authStore'
 import type {
   CategoriaPerpetuo,
+  FiltroStatusCampanha,
   MetaContaExtra,
   OfertaDisponivel,
   OfertaDoDiaPerp,
@@ -189,14 +191,35 @@ function DetalhePerpetuo({
   const [atualizando, setAtualizando] = useState(false)
   const [erro, setErro] = useState('')
 
-  // Estado do filtro de data — só commita quando muda
-  const [inicio, setInicio] = useState<string | undefined>(undefined)
-  const [fim, setFim] = useState<string | undefined>(undefined)
+  // Abas abaixo dos blocos do topo (Ofertas · VSLs · Campanhas)
+  const { aba, mudarAba, vslOculta, ocultarVsl, mostrarVsl } = useAbasPerpetuo()
+
+  // Período da página — só commita quando muda. undefined = ninguém escolheu
+  // ainda: o backend usa o máximo (do início do perpétuo até hoje). Abrindo
+  // direto na aba Campanhas já entra em 7 dias, que é o padrão dela.
+  const [inicio, setInicio] = useState<string | undefined>(() =>
+    aba === 'campanhas' ? periodoSeteDias().inicio : undefined,
+  )
+  const [fim, setFim] = useState<string | undefined>(() =>
+    aba === 'campanhas' ? periodoSeteDias().fim : undefined,
+  )
   // Um período só pra página inteira: o filtro do topo e o da aba Campanhas
   // chamam isto.
   const mudarPeriodo = (novoInicio: string, novoFim: string) => {
     setInicio(novoInicio)
     setFim(novoFim)
+  }
+
+  // A aba Campanhas entra em 7 dias e só com as ativas. Período que já foi
+  // escolhido na tela (qualquer um, inclusive o Máximo) é respeitado.
+  const [statusCampanhas, setStatusCampanhas] =
+    useState<FiltroStatusCampanha>(FILTRO_STATUS_PADRAO)
+  const abrirAba = (nova: AbaPerpetuo) => {
+    if (nova === 'campanhas' && inicio === undefined) {
+      const seteDias = periodoSeteDias()
+      mudarPeriodo(seteDias.inicio, seteDias.fim)
+    }
+    mudarAba(nova)
   }
 
   // Modais
@@ -219,9 +242,6 @@ function DetalhePerpetuo({
   const filtroCategorias = categoriasKPI ? [...categoriasKPI].sort().join(',') : null
 
   const [atualizadoEm, setAtualizadoEm] = useState<Date | null>(null)
-
-  // Abas abaixo dos blocos do topo (Ofertas · VSLs · Campanhas)
-  const { aba, mudarAba, vslOculta, ocultarVsl, mostrarVsl } = useAbasPerpetuo()
 
   // Trocando o período rápido, uma resposta antiga pode chegar depois da
   // nova — só a requisição mais recente pode gravar no state.
@@ -578,7 +598,7 @@ function DetalhePerpetuo({
       {/* Abas: os blocos acima valem pra todas; daqui pra baixo muda */}
       <AbasPerpetuo
         aba={aba}
-        onMudar={mudarAba}
+        onMudar={abrirAba}
         vslOculta={vslOculta}
         onMostrarVsl={mostrarVsl}
       />
@@ -653,14 +673,18 @@ function DetalhePerpetuo({
         />
       )}
 
-      {/* Campanhas (Meta × vendas do nosso rastreamento) — mesmo período */}
+      {/* Campanhas (Meta × vendas do nosso rastreamento) — mesmo período.
+          Vai o período pedido (e não o que os blocos já carregaram) pra aba
+          não buscar o período antigo no Meta enquanto a página troca. */}
       {aba === 'campanhas' && (
         <AbaCampanhas
           perpetuoId={perpetuoId}
-          inicio={completo.inicio}
-          fim={completo.fim}
+          inicio={inicio ?? completo.inicio}
+          fim={fim ?? completo.fim}
           inicioMaximo={completo.perpetuo.data_inicio}
           onMudarPeriodo={mudarPeriodo}
+          status={statusCampanhas}
+          onMudarStatus={setStatusCampanhas}
         />
       )}
 

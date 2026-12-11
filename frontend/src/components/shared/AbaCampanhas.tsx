@@ -1,10 +1,6 @@
 import { useState, type CSSProperties } from 'react'
 
-import {
-  FILTROS_STATUS_CAMPANHA,
-  useCampanhas,
-  useFiltroStatusCampanhas,
-} from '@/hooks/useCampanhas'
+import { FILTROS_STATUS_CAMPANHA, useCampanhas } from '@/hooks/useCampanhas'
 import { formatBRLPreciso, formatNum, formatTaxa } from '@/lib/tokens'
 import type { FiltroStatusCampanha, PainelCampanhas, SituacaoCampanha } from '@/types'
 
@@ -32,13 +28,17 @@ const ROTULO_FILTRO_STATUS: Record<FiltroStatusCampanha, string> = {
  * Meta por 10 min).
  *
  * O período é o MESMO da página (blocos do topo): o filtro daqui e o de
- * cima mexem no mesmo período, pra soma da tabela bater com os blocos. */
+ * cima mexem no mesmo período, pra soma da tabela bater com os blocos.
+ * Quem guarda o período e o filtro de status é a página, que também define
+ * o padrão de entrada (7 dias, só as ativas). */
 export function AbaCampanhas({
   perpetuoId,
   inicio,
   fim,
   inicioMaximo,
   onMudarPeriodo,
+  status,
+  onMudarStatus,
 }: {
   perpetuoId: string
   inicio?: string
@@ -46,8 +46,9 @@ export function AbaCampanhas({
   /** Primeiro dia do perpétuo: o atalho "Máximo" vai dele até hoje. */
   inicioMaximo?: string
   onMudarPeriodo: (inicio: string, fim: string) => void
+  status: FiltroStatusCampanha
+  onMudarStatus: (novo: FiltroStatusCampanha) => void
 }) {
-  const { status, mudarStatus } = useFiltroStatusCampanhas()
   const { painel, carregando, erro, filhos, carregar, alternar, tentarDeNovo } = useCampanhas(
     perpetuoId,
     inicio,
@@ -81,7 +82,7 @@ export function AbaCampanhas({
         />
         <FiltroStatus
           valor={status}
-          onMudar={mudarStatus}
+          onMudar={onMudarStatus}
           disponivel={!painel || painel.status_ok}
         />
       </div>
