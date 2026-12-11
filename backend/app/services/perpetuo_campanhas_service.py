@@ -18,10 +18,13 @@ Regras:
   verde vale — o resto seria julgar campanha com venda faltando.
 - Se o Meta falhar (ou faltar token/conta), o painel sai assim mesmo, só
   com as vendas, sem cor nenhuma, e leva um aviso.
-- Ativa / desativada: o estado de AGORA no Meta, não o do período, e só de
-  quem teve gasto no período (vem do mesmo relatório). Ativa = está no ar;
-  desativada = pausada, arquivada ou sem veicular. Com o filtro, a lista e
-  o total são só das linhas dele.
+- Ativa / desativada: o estado de AGORA no Meta, não o do período. Ativa =
+  ativa no Meta e veiculou nos últimos dias (`DIAS_ATIVOS`); desativada =
+  teve gasto no período e não está ativa (pausada, arquivada, sem
+  veicular). Com o filtro, a lista e o total são só das linhas dele.
+- Peso no Meta: o app tem limite de consultas. No nível campanha o período
+  é cortado em passado (guardado 12 h) e hoje (10 min), pra consulta
+  pesada não se repetir a cada atualização.
 
 O miolo é de funções puras (sem banco nem rede) — ver os testes.
 """
@@ -81,9 +84,13 @@ CHAVE_NAO_IDENTIFICADO = "nao-identificado"
 CHAVE_TOTAL = "total"
 RETICENCIAS = "…"
 PREFIXO_CACHE = "meta:insights:v1:"
-PREFIXO_CACHE_ATIVOS = "meta:ativos:v1:"
+PREFIXO_CACHE_ATIVOS = "meta:ativos:v2:"
 TTL_STATUS = timedelta(minutes=10)
 """Ligar/desligar muda a qualquer hora: o status não fica guardado mais que isso."""
+DIAS_ATIVOS = 7
+"""Janela (até hoje) em que o item ativo precisa ter veiculado pra contar
+como ativo. Curta de propósito: a consulta fica leve e não depende do
+período da tela."""
 _STATUS_DO_FILTRO: dict[str, StatusLinha] = {"ativas": "ativa", "desativadas": "desativada"}
 SO_VENDAS = "Mostrando só as vendas."
 
@@ -242,10 +249,10 @@ def classificar(
 def status_da_linha(
     id_: str | None, no_meta: bool, ativos: set[str] | None
 ) -> StatusLinha | None:
-    """Ativa ou desativada no Meta agora. `ativos` = ids ativos entre os que
-    rodaram no período; None = o Meta não informou. Quem gastou no período
-    e não está entre eles é desativada. Linha sem gasto no período (só
-    vendas) fica sem status: o relatório não diz nada dela."""
+    """Ativa ou desativada no Meta agora. `ativos` = ids ativos que
+    veicularam nos últimos dias; None = o Meta não informou. Quem gastou no
+    período e não está entre eles é desativada. Linha sem gasto no período
+    (só vendas) e fora deles fica sem status: nada diz o que houve com ela."""
     if ativos is None or not id_:
         return None
     if id_ in ativos:
@@ -540,6 +547,19 @@ def _categoria(ctx: ContextoPerpetuo, oferta_codigo: str) -> str:
     return oferta.categoria if oferta else "Outros"
 
 
+def pedacos_do_periodo(inicio: date, fim: date, hoje: date) -> list[tuple[date, date]]:
+    """Separa o passado (não muda mais: fica 12 h guardado) do dia de hoje
+    (10 min). Sem isso um período longo que inclui hoje iria inteiro ao Meta
+    a cada 10 minutos — a consulta pesada que estoura o limite do app."""
+    if inicio < hoje <= fim:
+        return [(inicio, hoje - timedelta(days=1)), (hoje, fim)]
+    return [(inicio, fim)]
+
+
+_Pedido = tuple[tuple[str, str | None], date, date]
+"""((conta, trecho do nome), de, até) — uma ida ao Meta."""
+
+
 @dataclass
 class FonteMeta:
     """Busca os insights (com cache). Se o Meta falhar, guarda o aviso e
@@ -568,32 +588,60 @@ class FonteMeta:
     async def _brutas(self, nivel_meta: NivelMeta, pais: list[str]) -> list[dict[str, Any]]:
         campanha_id = pais[0] if pais else None
         conjunto_id = pais[1] if len(pais) > 1 else None
-        chaves = {self._chave(par, nivel_meta, pais): par for par in self.pares}
-        em_cache = await cache_externo.ler(self.db, list(chaves))
-        faltando = [(chave, par) for chave, par in chaves.items() if chave not in em_cache]
+        # só a consulta da conta inteira (nível campanha) pesa a ponto de valer o corte
+        pedacos = [(self.inicio, self.fim)]
+        if not pais:
+            pedacos = pedacos_do_periodo(self.inicio, self.fim, hoje_br())
+        pedidos: dict[str, _Pedido] = {
+            self._chave(par, nivel_meta, pais, de, ate): (par, de, ate)
+            for par in self.pares
+            for de, ate in pedacos
+        }
+        blocos = await cache_externo.ler(self.db, list(pedidos))
+        faltando = [(chave, pedido) for chave, pedido in pedidos.items() if chave not in blocos]
         respostas = await asyncio.gather(
             *(
                 meta_ads_service.puxar_insights(
-                    conta, self.inicio, self.fim, nivel_meta, filtro, campanha_id, conjunto_id
+                    conta, de, ate, nivel_meta, filtro, campanha_id, conjunto_id
                 )
-                for _, (conta, filtro) in faltando
-            )
+                for _, ((conta, filtro), de, ate) in faltando
+            ),
+            return_exceptions=True,
         )
-        novos = {chave: resposta for (chave, _), resposta in zip(faltando, respostas)}
-        await cache_externo.gravar(self.db, novos, ttl_janela(self.fim))
-        return [linha for bloco in (*em_cache.values(), *novos.values()) for linha in bloco]
+        blocos.update(await self._guardar(faltando, respostas))
+        return [linha for bloco in blocos.values() for linha in bloco]
+
+    async def _guardar(
+        self, faltando: list[tuple[str, _Pedido]], respostas: list[Any]
+    ) -> dict[str, Any]:
+        """Guarda o que o Meta respondeu (passado: 12 h; hoje: 10 min) e
+        devolve. Se alguma consulta falhou, guarda as outras antes de subir
+        o erro: na próxima tentativa só falta a que falhou."""
+        por_ttl: dict[timedelta, dict[str, Any]] = defaultdict(dict)
+        for (chave, (_, _, ate)), resposta in zip(faltando, respostas):
+            if not isinstance(resposta, BaseException):
+                por_ttl[ttl_janela(ate)][chave] = resposta
+        for ttl, itens in por_ttl.items():
+            await cache_externo.gravar(self.db, itens, ttl)
+        erro = next((r for r in respostas if isinstance(r, BaseException)), None)
+        if erro is not None:
+            raise erro
+        return {chave: bloco for itens in por_ttl.values() for chave, bloco in itens.items()}
 
     async def ativos(self, nivel: NivelCampanha, pais: list[str]) -> set[str] | None:
-        """Ids do nível que rodaram no período e estão ativos agora no Meta
-        (campanhas das contas do perpétuo, ou filhos do pai aberto). None =
-        o Meta não informou (fora do ar, pai que não é id do Meta, erro): as
-        linhas ficam sem status."""
+        """Ids do nível ativos agora no Meta e que veicularam nos últimos
+        `DIAS_ATIVOS` dias (campanhas das contas do perpétuo, ou filhos do
+        pai aberto). Não depende do período da tela. None = o Meta não
+        informou (fora do ar, pai que não é id do Meta, erro): as linhas
+        ficam sem status."""
         if self.aviso or any(not pai.isdigit() for pai in pais):
             return None
         nivel_meta = _NIVEL_META[nivel]
         campanha_id = pais[0] if pais else None
         conjunto_id = pais[1] if len(pais) > 1 else None
-        sufixo = "|".join([self.inicio.isoformat(), self.fim.isoformat(), nivel_meta, *pais])
+        hoje = hoje_br()
+        desde = hoje - timedelta(days=DIAS_ATIVOS - 1)
+        sufixo = "|".join([nivel_meta, *pais])
         contas = sorted({conta for conta, _ in self.pares})
         chaves = {f"{PREFIXO_CACHE_ATIVOS}{conta}|{sufixo}": conta for conta in contas}
         em_cache = await cache_externo.ler(self.db, list(chaves))
@@ -602,7 +650,7 @@ class FonteMeta:
             respostas = await asyncio.gather(
                 *(
                     meta_ads_service.puxar_ids_ativos(
-                        conta, self.inicio, self.fim, nivel_meta, campanha_id, conjunto_id
+                        conta, desde, hoje, nivel_meta, campanha_id, conjunto_id
                     )
                     for _, conta in faltando
                 )
@@ -613,13 +661,20 @@ class FonteMeta:
         await cache_externo.gravar(self.db, novos, TTL_STATUS)
         return {id_ for bloco in (*em_cache.values(), *novos.values()) for id_ in bloco}
 
-    def _chave(self, par: tuple[str, str | None], nivel_meta: NivelMeta, pais: list[str]) -> str:
+    def _chave(
+        self,
+        par: tuple[str, str | None],
+        nivel_meta: NivelMeta,
+        pais: list[str],
+        de: date,
+        ate: date,
+    ) -> str:
         conta, filtro = par
         partes = [
             conta,
             (filtro or "").strip().lower(),
-            self.inicio.isoformat(),
-            self.fim.isoformat(),
+            de.isoformat(),
+            ate.isoformat(),
             nivel_meta,
             *pais,
         ]

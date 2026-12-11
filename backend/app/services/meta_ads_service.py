@@ -265,12 +265,17 @@ def _token_obrigatorio() -> str:
 
 
 def _mensagem_erro(resp: httpx.Response) -> str:
+    """Prefere a explicação que o Meta escreve pro usuário (`error_user_msg`,
+    já em português) à mensagem técnica."""
     try:
-        detalhe = (resp.json().get("error") or {}).get("message") or ""
+        erro = resp.json().get("error") or {}
     except ValueError:
-        detalhe = ""
+        erro = {}
+    detalhe = str(erro.get("error_user_msg") or erro.get("message") or "").strip()
     base = f"O Meta recusou a consulta (erro {resp.status_code})"
-    return f"{base}: {detalhe}" if detalhe else f"{base}."
+    if not detalhe:
+        return f"{base}."
+    return f"{base}: {detalhe}" if detalhe.endswith((".", "!", "?")) else f"{base}: {detalhe}."
 
 
 async def _baixar_paginas(url: str, params: dict[str, str]) -> list[dict[str, Any]]:
@@ -337,9 +342,9 @@ async def puxar_ids_ativos(
 ) -> list[str]:
     """
     Ids dos itens de `nivel` que rodaram em [inicio, fim] e estão ATIVOS
-    AGORA no Meta (`STATUS_ATIVO` — o estado atual, não o do período). Quem
-    aparece em `puxar_insights` e não está aqui não está no ar: pausado,
-    arquivado, em análise…
+    AGORA no Meta (`STATUS_ATIVO` — o estado atual, não o do período). Use
+    uma janela curta e recente: quem não está aqui não está no ar (pausado,
+    arquivado, em análise, sem veicular…).
 
     Sai do relatório de insights com filtro de status, e não da listagem
     `/campaigns`: com o token do dash o Meta recusa a listagem

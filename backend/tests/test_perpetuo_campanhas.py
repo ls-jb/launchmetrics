@@ -4,7 +4,7 @@ ligação venda → campanha, métricas, cores e a montagem do painel.
 Sem banco nem rede: o Meta é um MockTransport e as vendas nascem de
 `purchase.origin` nos formatos que chegam de verdade (ver test_origem_venda)."""
 import json
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
@@ -14,6 +14,7 @@ import pytest
 
 from app.services import meta_ads_service as meta
 from app.services import perpetuo_campanhas_service as svc
+from app.services import vturb_service as vturb
 from app.services.meta_ads_service import LinhaInsight
 from app.services.origem_venda import extrair_origem
 from app.services.perpetuo_campanhas_service import Referencia, VendaCampanha
@@ -155,6 +156,16 @@ async def test_puxar_insights_dos_filhos_filtra_pelo_pai(meta_falso):
 async def test_puxar_insights_erro_vira_mensagem_pronta(meta_falso):
     meta_falso([(400, {"error": {"message": "Unsupported get request."}})])
     with pytest.raises(meta.MetaAdsErro, match="erro 400.*Unsupported get request"):
+        await meta.puxar_insights("123", INICIO, FIM)
+
+
+async def test_erro_do_meta_usa_a_explicacao_em_portugues_e_fecha_a_frase(meta_falso):
+    limite = {"message": "Application request limit reached", "code": 4}
+    meta_falso([(403, {"error": {**limite, "error_user_msg": "Esse app realizou uma quantidade excessiva de chamadas."}})])
+    with pytest.raises(meta.MetaAdsErro, match=r"erro 403\): Esse app realizou .* chamadas\.$"):
+        await meta.puxar_insights("123", INICIO, FIM)
+    meta_falso([(403, {"error": limite})])
+    with pytest.raises(meta.MetaAdsErro, match=r"Application request limit reached\.$"):
         await meta.puxar_insights("123", INICIO, FIM)
 
 
@@ -510,7 +521,8 @@ class _BancoFalso:
 def cenario(monkeypatch):
     """Perpétuo com 2 contas do Meta, vendas fixas e cache em memória.
     `chamadas` guarda cada ida ao Meta: (conta, nível, filtro, campanha, conjunto);
-    `chamadas_ativos`, cada pergunta de quem está ativo: (conta, nível, campanha, conjunto)."""
+    `chamadas_ativos`, cada pergunta de quem está ativo: (conta, nível, campanha, conjunto).
+    `periodos` e `janelas_ativos` guardam as datas pedidas; `ttls`, a validade de cada chave."""
     perp = SimpleNamespace(
         data_inicio=INICIO,
         meta_ad_account_id="111",
@@ -528,6 +540,10 @@ def cenario(monkeypatch):
         cache={},
         erro=None,
         erro_ativos=None,
+        contas_com_erro=set(),
+        periodos=[],
+        janelas_ativos=[],
+        ttls={},
     )
 
     async def _contexto(_db, _id):
@@ -536,14 +552,18 @@ def cenario(monkeypatch):
     async def _vendas(_db, _ctx, _inicio, _fim):
         return estado.vendas
 
-    async def _puxar(conta, _inicio, _fim, nivel, filtro, campanha_id, conjunto_id):
+    async def _puxar(conta, inicio, fim, nivel, filtro, campanha_id, conjunto_id):
         estado.chamadas.append((conta, nivel, filtro, campanha_id, conjunto_id))
+        estado.periodos.append((conta, inicio, fim))
         if estado.erro:
             raise estado.erro
+        if conta in estado.contas_com_erro:
+            raise meta.MetaAdsErro("O Meta não respondeu. Tente de novo em instantes.")
         return estado.respostas.get((conta, nivel), [])
 
-    async def _ativos(conta, _inicio, _fim, nivel, campanha_id, conjunto_id):
+    async def _ativos(conta, inicio, fim, nivel, campanha_id, conjunto_id):
         estado.chamadas_ativos.append((conta, nivel, campanha_id, conjunto_id))
+        estado.janelas_ativos.append((inicio, fim))
         if estado.erro_ativos:
             raise estado.erro_ativos
         return estado.ativos.get((conta, nivel), [])
@@ -551,8 +571,9 @@ def cenario(monkeypatch):
     async def _ler(_db, chaves):
         return {c: estado.cache[c] for c in chaves if c in estado.cache}
 
-    async def _gravar(_db, itens, _ttl):
+    async def _gravar(_db, itens, ttl):
         estado.cache.update(itens)
+        estado.ttls.update({chave: ttl for chave in itens})
 
     monkeypatch.setattr(svc.luzi_dados_service, "carregar_contexto", _contexto)
     monkeypatch.setattr(svc, "carregar_vendas", _vendas)
@@ -590,6 +611,42 @@ async def test_meta_fora_do_ar_devolve_so_as_vendas_com_aviso(cenario):
     assert painel.linhas[0].situacao == "neutra"  # vendeu, mas sem o gasto não dá pra dizer que se pagou
     assert painel.total.no_meta is False  # a tela mostra traço, não R$ 0,00
     assert cenario.cache == {}  # erro não vai pro cache
+
+
+def test_pedacos_do_periodo_separam_o_passado_de_hoje():
+    hoje = date(2026, 12, 11)
+    ontem, inicio = date(2026, 12, 10), date(2026, 8, 27)
+    assert svc.pedacos_do_periodo(inicio, hoje, hoje) == [(inicio, ontem), (hoje, hoje)]
+    assert svc.pedacos_do_periodo(hoje, hoje, hoje) == [(hoje, hoje)]  # só hoje
+    assert svc.pedacos_do_periodo(inicio, ontem, hoje) == [(inicio, ontem)]  # só passado
+
+
+async def test_periodo_com_hoje_guarda_o_passado_por_mais_tempo(cenario, monkeypatch):
+    monkeypatch.setattr(svc, "hoje_br", lambda: FIM)
+    monkeypatch.setattr(vturb, "hoje_br", lambda: FIM)
+    cenario.perp.meta_contas_extras = None
+    cenario.respostas[("111", "campaign")] = [{"campaign_id": CAMP_A, "campaign_name": "[DS] VENDAS 01", "spend": "10"}]
+    ontem = FIM - timedelta(days=1)
+
+    painel = await svc.painel_campanhas(cenario.db, uuid4(), INICIO, FIM)
+
+    assert cenario.periodos == [("111", INICIO, ontem), ("111", FIM, FIM)]
+    assert painel.total.gasto == Decimal("20")  # os dois pedaços somam na mesma linha
+    assert len(painel.linhas) == 1
+    insights = {c: t for c, t in cenario.ttls.items() if c.startswith(svc.PREFIXO_CACHE)}
+    assert sorted(insights.values()) == [vturb.TTL_COM_HOJE, vturb.TTL_PASSADO]
+
+
+async def test_conta_que_falhou_nao_joga_fora_a_resposta_da_outra(cenario):
+    cenario.respostas[("111", "campaign")] = [BRUTA]
+    cenario.contas_com_erro = {"222"}
+    com_falha = await svc.painel_campanhas(cenario.db, uuid4(), INICIO, FIM)
+    cenario.contas_com_erro = set()
+    depois = await svc.painel_campanhas(cenario.db, uuid4(), INICIO, FIM)
+
+    assert (com_falha.meta_ok, depois.meta_ok) == (False, True)
+    # na 2ª vez só a conta que tinha falhado foi de novo ao Meta
+    assert [conta for conta, _, _ in cenario.periodos] == ["111", "222", "222"]
 
 
 async def test_perpetuo_sem_conta_do_meta_nem_chama_o_meta(cenario):
@@ -663,6 +720,16 @@ async def test_campanha_ativa_agora_entra_no_filtro_das_ativas(cenario):
 
     assert [(l.chave, l.status) for l in ativas.linhas] == [(CAMP_A, "ativa")]
     assert (ativas.status_ok, ativas.filtro_status) == (True, "ativas")
+
+
+async def test_quem_esta_ativo_olha_os_ultimos_dias_e_nao_o_periodo_da_tela(cenario):
+    cenario.respostas[("111", "campaign")] = [BRUTA]
+    await svc.painel_campanhas(cenario.db, uuid4(), INICIO, FIM)
+    await svc.painel_campanhas(cenario.db, uuid4(), INICIO - timedelta(days=30), FIM)
+
+    hoje = svc.hoje_br()
+    assert set(cenario.janelas_ativos) == {(hoje - timedelta(days=svc.DIAS_ATIVOS - 1), hoje)}
+    assert len(cenario.chamadas_ativos) == 2  # uma por conta: trocar o período reaproveita o cache
 
 
 async def test_status_dos_conjuntos_filtra_pela_campanha_aberta(cenario):
