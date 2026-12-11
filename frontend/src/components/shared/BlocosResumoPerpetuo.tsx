@@ -1,11 +1,19 @@
 import { useState } from 'react'
 
+import { ExplicacaoBlocoModal } from '@/components/shared/ExplicacaoBlocoModal'
 import { KPICard } from '@/components/shared/KPICard'
 import { Modal } from '@/components/shared/Modal'
 import {
   COR_CATEGORIA_PERPETUO,
   ROTULO_CATEGORIA_PERPETUO,
 } from '@/lib/categoriasPerpetuo'
+import {
+  explicarBloco,
+  explicarValorEtapa,
+  formatRoas,
+  rotuloTaxaHotmart,
+} from '@/lib/explicacoesPerpetuo'
+import type { ChaveBloco, ExplicacaoBloco } from '@/lib/explicacoesPerpetuo'
 import { formatBRLPreciso, formatNum } from '@/lib/tokens'
 import type {
   CategoriaPerpetuo,
@@ -18,6 +26,13 @@ const VERMELHO = '#EF4444'
 
 /** Grid estilo Ratoeira: 2 colunas no celular, 5 no desktop. */
 const GRID = 'grid grid-cols-2 lg:grid-cols-5 gap-3'
+
+/** Texto do botão (?) de cada bloco. */
+const VER_EXPLICACAO = 'Ver explicação'
+
+/** Qual explicação está aberta: um bloco fixo ou o "Valor" de uma etapa. */
+type Alvo = ChaveBloco | { etapa: CategoriaPerpetuo }
+type Explicar = (alvo: Alvo) => void
 
 function pct(fracao: number): string {
   return `${(fracao * 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`
@@ -35,14 +50,19 @@ function subInternacional(resumo: ResumoPerpetuo): string | undefined {
   return `Inclui ${vendas}, convertidas pra reais`
 }
 
-/** "4% + R$ 1,00" — vem do backend, igual às outras taxas. */
-function rotuloTaxaHotmart(resumo: ResumoPerpetuo): string {
-  return `${pct(resumo.pct_taxa_hotmart)} + ${formatBRLPreciso(resumo.taxa_hotmart_por_venda)}`
+/** Monta a explicação com os números atuais do resumo (acompanha o
+ * auto-refresh mesmo com o pop-up aberto). */
+function explicacaoDoAlvo(alvo: Alvo | null, resumo: ResumoPerpetuo): ExplicacaoBloco | null {
+  if (alvo === null) return null
+  if (typeof alvo === 'string') return explicarBloco(alvo, resumo)
+  const etapa = resumo.por_categoria.find((e) => e.categoria === alvo.etapa)
+  return etapa ? explicarValorEtapa(etapa, resumo) : null
 }
 
 /**
  * Blocos do topo do perpétuo. Todos os números vêm prontos do backend
- * (perpetuo_resumo_service) — aqui só formata e explica no (i).
+ * (perpetuo_resumo_service) — aqui só formata. O (?) de cada bloco abre
+ * um pop-up com a explicação e a conta (lib/explicacoesPerpetuo).
  */
 export function BlocosResumoPerpetuo({
   resumo,
@@ -52,16 +72,21 @@ export function BlocosResumoPerpetuo({
   /** Ofertas cadastradas — alimentam o (?) de cada etapa do funil. */
   ofertas: PerpetuoOfertaDetalhe[]
 }) {
+  const [alvo, setAlvo] = useState<Alvo | null>(null)
   return (
     <div style={{ display: 'grid', gap: 12, marginBottom: '1.5rem' }}>
-      <BlocosPrincipais resumo={resumo} />
-      <BlocosCustos resumo={resumo} />
-      <BlocosEtapas resumo={resumo} ofertas={ofertas} />
+      <BlocosPrincipais resumo={resumo} explicar={setAlvo} />
+      <BlocosCustos resumo={resumo} explicar={setAlvo} />
+      <BlocosEtapas resumo={resumo} ofertas={ofertas} explicar={setAlvo} />
+      <ExplicacaoBlocoModal
+        explicacao={explicacaoDoAlvo(alvo, resumo)}
+        onFechar={() => setAlvo(null)}
+      />
     </div>
   )
 }
 
-function BlocosPrincipais({ resumo }: { resumo: ResumoPerpetuo }) {
+function BlocosPrincipais({ resumo, explicar }: { resumo: ResumoPerpetuo; explicar: Explicar }) {
   const positivo = resumo.resultado >= 0
   return (
     <div className={GRID}>
@@ -69,87 +94,101 @@ function BlocosPrincipais({ resumo }: { resumo: ResumoPerpetuo }) {
         label="Resultado"
         valor={formatBRLPreciso(resumo.resultado)}
         corValor={positivo ? VERDE : VERMELHO}
-        dica="Faturamento Líquido − Custo Total"
+        onAjuda={() => explicar('resultado')}
+        tituloAjuda={VER_EXPLICACAO}
       />
       <KPICard
         label="ROAS"
-        valor={resumo.roas === null ? '—' : resumo.roas.toFixed(2)}
+        valor={formatRoas(resumo.roas)}
         corValor={resumo.roas === null ? 'var(--text-dim)' : '#7C6AF7'}
-        dica="Faturamento Líquido ÷ (Custo de Anúncios + Taxa Meta)"
+        onAjuda={() => explicar('roas')}
+        tituloAjuda={VER_EXPLICACAO}
       />
       <KPICard
         label="CPA"
         valor={brlOuTraco(resumo.cpa)}
-        dica="(Custo de Anúncios + Taxa Meta) ÷ Vendas Front"
+        onAjuda={() => explicar('cpa')}
+        tituloAjuda={VER_EXPLICACAO}
       />
       <KPICard
         label="Ticket Médio"
         valor={brlOuTraco(resumo.ticket_medio)}
-        dica="Faturamento Líquido ÷ Vendas Front"
+        onAjuda={() => explicar('ticket_medio')}
+        tituloAjuda={VER_EXPLICACAO}
       />
       <KPICard
         label="Faturamento Líquido"
         valor={formatBRLPreciso(resumo.faturamento_liquido)}
         corValor={VERDE}
         sub={subInternacional(resumo)}
-        dica={`Faturamento Bruto − Taxa Hotmart (${rotuloTaxaHotmart(resumo)} por venda). Comissão de afiliado não é descontada. Vendas em dólar/euro entram convertidas pra reais. Venda com pedido de reembolso sai na hora, igual à planilha.`}
+        onAjuda={() => explicar('faturamento_liquido')}
+        tituloAjuda={VER_EXPLICACAO}
       />
     </div>
   )
 }
 
-function BlocosCustos({ resumo }: { resumo: ResumoPerpetuo }) {
+function BlocosCustos({ resumo, explicar }: { resumo: ResumoPerpetuo; explicar: Explicar }) {
   return (
     <div className={GRID}>
       <KPICard
         label="Faturamento Bruto"
         valor={formatBRLPreciso(resumo.faturamento_bruto)}
-        dica="Valor cobrado pelas ofertas, sem os juros do parcelamento (os juros ficam com a Hotmart, não são receita). Bruto − Taxa Hotmart = Faturamento Líquido."
+        onAjuda={() => explicar('faturamento_bruto')}
+        tituloAjuda={VER_EXPLICACAO}
       />
       <KPICard
         label="Custo Total"
         valor={formatBRLPreciso(resumo.custo_total)}
-        dica="Custo de Anúncios + Impostos Totais. A taxa da Hotmart não entra: ela já saiu do Faturamento Líquido."
+        onAjuda={() => explicar('custo_total')}
+        tituloAjuda={VER_EXPLICACAO}
       />
       <KPICard
         label="Custo de Anúncios"
         valor={formatBRLPreciso(resumo.custo_anuncios)}
         corValor="#F59E0B"
-        dica="Gasto na Meta Ads (sincroniza a cada 30 min) + aportes manuais."
+        onAjuda={() => explicar('custo_anuncios')}
+        tituloAjuda={VER_EXPLICACAO}
       />
       <KPICard
         label="Impostos Totais"
         valor={formatBRLPreciso(resumo.impostos_totais)}
-        dica="Taxa Meta + Taxa Empresa"
+        onAjuda={() => explicar('impostos_totais')}
+        tituloAjuda={VER_EXPLICACAO}
       />
       <KPICard
         label={`Taxa Hotmart (${rotuloTaxaHotmart(resumo)})`}
         valor={formatBRLPreciso(resumo.taxas_hotmart)}
-        dica={`${pct(resumo.pct_taxa_hotmart)} sobre o Faturamento Bruto + ${formatBRLPreciso(resumo.taxa_hotmart_por_venda)} por venda. Já sai do Faturamento Líquido, por isso não entra no Custo Total.`}
+        onAjuda={() => explicar('taxa_hotmart')}
+        tituloAjuda={VER_EXPLICACAO}
       />
       <KPICard
         label={`Taxa Meta (${pct(resumo.pct_taxa_meta)})`}
         valor={formatBRLPreciso(resumo.taxa_meta)}
-        dica={`${pct(resumo.pct_taxa_meta)} sobre o Custo de Anúncios.`}
+        onAjuda={() => explicar('taxa_meta')}
+        tituloAjuda={VER_EXPLICACAO}
       />
       <KPICard
         label={`Taxa Empresa (${pct(resumo.pct_taxa_empresa)})`}
         valor={formatBRLPreciso(resumo.taxa_empresa)}
-        dica={`${pct(resumo.pct_taxa_empresa)} sobre o Faturamento Bruto.`}
+        onAjuda={() => explicar('taxa_empresa')}
+        tituloAjuda={VER_EXPLICACAO}
       />
     </div>
   )
 }
 
 /** Uma linha com a qtd de vendas por etapa e outra com o valor líquido,
- * alinhadas (mesmo nº de colunas). O (?) de cada etapa abre as ofertas
- * dela, pra deixar claro o que é Upsell 1, Downsell 2 etc. */
+ * alinhadas (mesmo nº de colunas). O (?) das vendas abre as ofertas da
+ * etapa (o que é Upsell 1, Downsell 2 etc.); o (?) do valor, a explicação. */
 function BlocosEtapas({
   resumo,
   ofertas,
+  explicar,
 }: {
   resumo: ResumoPerpetuo
   ofertas: PerpetuoOfertaDetalhe[]
+  explicar: Explicar
 }) {
   const [etapaAberta, setEtapaAberta] = useState<CategoriaPerpetuo | null>(null)
   if (resumo.por_categoria.length === 0) return null
@@ -186,7 +225,8 @@ function BlocosEtapas({
             key={`valor-${e.categoria}`}
             label={`Valor ${ROTULO_CATEGORIA_PERPETUO[e.categoria]}`}
             valor={formatBRLPreciso(e.valor)}
-            dica={`Bruto das vendas dessa etapa − Taxa Hotmart (${rotuloTaxaHotmart(resumo)} por venda).`}
+            onAjuda={() => explicar({ etapa: e.categoria })}
+            tituloAjuda={VER_EXPLICACAO}
           />
         ))}
       </div>
