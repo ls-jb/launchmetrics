@@ -1,6 +1,7 @@
+from datetime import date
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
@@ -14,7 +15,11 @@ from app.schemas.lancamento import (
     PontoVelocidade,
     SendflowLeadsResponse,
 )
-from app.schemas.lancamento_vendas import LancamentoVendasPainel, VinculoOferta
+from app.schemas.lancamento_vendas import (
+    LancamentoVendasPainel,
+    OfertaVendida,
+    VinculoOferta,
+)
 from app.services import (
     lancamento_service,
     lancamento_vendas_service,
@@ -97,6 +102,21 @@ async def painel_vendas(
     if not lancamento:
         raise HTTPException(status_code=404, detail="Lançamento não encontrado")
     return await lancamento_vendas_service.painel(db, lancamento)
+
+
+@router.get("/{id}/vendas-do-dia", response_model=list[OfertaVendida])
+async def vendas_do_dia(
+    id: UUID,
+    dia: date = Query(..., description="Data no formato YYYY-MM-DD (BRT)"),
+    db: AsyncSession = Depends(get_db),
+    _: dict = Depends(verify_token),
+):
+    """Drill-down do gráfico 'Receita por dia': quais ofertas do
+    lançamento venderam no dia clicado, maior receita primeiro."""
+    ofertas = await lancamento_vendas_service.vendas_do_dia(db, id, dia)
+    if ofertas is None:
+        raise HTTPException(status_code=404, detail="Lançamento não encontrado")
+    return ofertas
 
 
 @router.put("/{id}/ofertas", response_model=LancamentoVendasPainel)

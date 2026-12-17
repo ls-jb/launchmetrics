@@ -112,8 +112,7 @@ def completar_com_vinculos(
                 receita=ZERO,
             )
         )
-    linhas.sort(key=lambda o: (-o.receita, -o.quantidade, o.produto, o.oferta_nome or ""))
-    return linhas
+    return ordenar_por_receita(linhas)
 
 
 def agrupar_por_produto(
@@ -147,6 +146,19 @@ def totalizar(ofertas: Iterable[OfertaVendida]) -> TotaisVendas:
         quantidade=sum(o.quantidade for o in lista),
         receita=sum((o.receita for o in lista), ZERO),
     )
+
+
+def ordenar_por_receita(ofertas: Iterable[OfertaVendida]) -> list[OfertaVendida]:
+    """Maior receita primeiro; empate vai pra quem vendeu mais."""
+    return sorted(
+        ofertas, key=lambda o: (-o.receita, -o.quantidade, o.produto, o.oferta_nome or "")
+    )
+
+
+def dia_no_periodo(dia: date, inicio: date | None, fim: date | None) -> bool:
+    """O dia está dentro do período do lançamento? Data em branco = sem
+    limite daquele lado."""
+    return (inicio is None or dia >= inicio) and (fim is None or dia <= fim)
 
 
 def periodo_utc(
@@ -294,6 +306,22 @@ async def vendas_por_dia(
         PontoVendaDia(dia=r.dia, quantidade=int(r.quantidade), receita=Decimal(r.receita))
         for r in (await db.execute(stmt)).all()
     ]
+
+
+async def vendas_do_dia(
+    db: AsyncSession, lancamento_id: UUID, dia: date
+) -> list[OfertaVendida] | None:
+    """Drill-down do gráfico: quais ofertas venderam num dia (de Brasília).
+    Mesma conta do gráfico, só que restrita ao dia — a soma bate com a
+    barra clicada. None se o lançamento não existe; lista vazia se o dia
+    está fora do período do lançamento."""
+    lancamento = await db.get(Lancamento, lancamento_id)
+    if lancamento is None:
+        return None
+    if not dia_no_periodo(dia, lancamento.data_inicio, lancamento.data_fim):
+        return []
+    vinculos = await listar_vinculos(db, lancamento_id)
+    return ordenar_por_receita(await vendas_por_oferta(db, vinculos, dia, dia))
 
 
 async def totais_por_lancamento(

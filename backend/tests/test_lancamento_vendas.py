@@ -156,6 +156,48 @@ def test_periodo_em_branco_nao_limita():
 
 
 # ------------------------------------------------------------
+# Drill-down: ofertas que venderam no dia clicado
+# ------------------------------------------------------------
+def test_dia_no_periodo_inclui_as_pontas():
+    inicio, fim = date(2026, 12, 7), date(2026, 12, 17)
+    assert svc.dia_no_periodo(date(2026, 12, 7), inicio, fim)
+    assert svc.dia_no_periodo(date(2026, 12, 17), inicio, fim)
+    assert not svc.dia_no_periodo(date(2026, 12, 6), inicio, fim)
+    assert not svc.dia_no_periodo(date(2026, 12, 18), inicio, fim)
+
+
+def test_dia_no_periodo_data_em_branco_nao_limita():
+    dia = date(2026, 12, 15)
+    assert svc.dia_no_periodo(dia, None, None)
+    assert svc.dia_no_periodo(dia, None, date(2026, 12, 31))
+    assert not svc.dia_no_periodo(dia, date(2026, 12, 16), None)
+
+
+def test_ordenar_por_receita_maior_primeiro_e_empate_por_quantidade():
+    def oferta(nome: str, qtd: int, receita: str) -> OfertaVendida:
+        return OfertaVendida(
+            produto="P", oferta_codigo=nome, oferta_nome=nome,
+            quantidade=qtd, receita=Decimal(receita),
+        )
+
+    ordem = svc.ordenar_por_receita(
+        [oferta("a", 1, "100"), oferta("b", 1, "900"), oferta("c", 3, "100")]
+    )
+    assert [o.oferta_codigo for o in ordem] == ["b", "c", "a"]
+
+
+def test_sql_do_dia_filtra_so_aquele_dia_de_brasilia():
+    sub = svc._vendas_efetivas(["a"], [], date(2026, 12, 15), date(2026, 12, 15))
+    params = sub.select().compile(dialect=postgresql.dialect()).params
+    datas = sorted(v for v in params.values() if isinstance(v, datetime))
+    # 15/12 00:00 BRT até 16/12 00:00 BRT (exclusivo), em UTC.
+    assert datas == [
+        datetime(2026, 12, 15, 3, 0, tzinfo=timezone.utc),
+        datetime(2026, 12, 16, 3, 0, tzinfo=timezone.utc),
+    ]
+
+
+# ------------------------------------------------------------
 # Métricas (ROAS, ticket médio, CPL)
 # ------------------------------------------------------------
 def test_metricas_do_dash_de_vendas_usam_investimento_manual():

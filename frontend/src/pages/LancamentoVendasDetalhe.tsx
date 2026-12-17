@@ -16,6 +16,7 @@ import { lancamentosService } from '@/services/lancamentosService'
 import type {
   Lancamento,
   LancamentoVendasPainel,
+  OfertaVendida,
   ProdutoVendido,
   VinculoOferta,
 } from '@/types'
@@ -47,6 +48,8 @@ export function LancamentoVendasDetalhe() {
   const [atualizando, setAtualizando] = useState(false)
   const [erro, setErro] = useState('')
   const [modalOfertas, setModalOfertas] = useState(false)
+  // Dia clicado no gráfico (YYYY-MM-DD) — abre o modal com as ofertas do dia
+  const [diaDetalhe, setDiaDetalhe] = useState<string | null>(null)
 
   const carregar = useCallback(
     async (silencioso = false) => {
@@ -73,6 +76,7 @@ export function LancamentoVendasDetalhe() {
   const porDia = useMemo(
     () =>
       (painel?.por_dia ?? []).map((p) => ({
+        dia: p.dia,
         data: p.dia.slice(8, 10) + '/' + p.dia.slice(5, 7),
         receita: Number(p.receita) || 0,
         quantidade: Number(p.quantidade) || 0,
@@ -215,7 +219,7 @@ export function LancamentoVendasDetalhe() {
         <>
           <div style={{ marginBottom: '1.5rem' }}>
             {porDia.length > 0 ? (
-              <GraficoReceitaDia dados={porDia} />
+              <GraficoReceitaDia dados={porDia} onClickDia={setDiaDetalhe} />
             ) : (
               <div style={{ ...cartao, color: 'var(--text-faint)', fontSize: 13 }}>
                 Nenhuma venda das ofertas selecionadas neste período.
@@ -238,8 +242,123 @@ export function LancamentoVendasDetalhe() {
           onSalvar={salvarOfertas}
         />
       </Modal>
+
+      <ModalVendasDoDia lancamentoId={id} dia={diaDetalhe} onFechar={() => setDiaDetalhe(null)} />
     </div>
   )
+}
+
+// ============================================================
+// Drill-down: ofertas que venderam no dia clicado no gráfico
+// ============================================================
+function ModalVendasDoDia({
+  lancamentoId,
+  dia,
+  onFechar,
+}: {
+  lancamentoId: string
+  dia: string | null
+  onFechar: () => void
+}) {
+  const [ofertas, setOfertas] = useState<OfertaVendida[] | null>(null)
+  const [erro, setErro] = useState('')
+
+  useEffect(() => {
+    if (!dia) return
+    let cancelado = false // clicou em outro dia antes da resposta chegar
+    setOfertas(null)
+    setErro('')
+    lancamentosService
+      .vendasDoDia(lancamentoId, dia)
+      .then((r) => !cancelado && setOfertas(r))
+      .catch((e) => {
+        if (cancelado) return
+        setErro(extrairErro(e))
+        setOfertas([])
+      })
+    return () => {
+      cancelado = true
+    }
+  }, [lancamentoId, dia])
+
+  return (
+    <Modal
+      aberto={dia !== null}
+      titulo={dia ? `Vendas de ${formatarData(dia)}` : ''}
+      onFechar={onFechar}
+      largura={640}
+    >
+      <ConteudoVendasDoDia ofertas={ofertas} erro={erro} />
+    </Modal>
+  )
+}
+
+function ConteudoVendasDoDia({ ofertas, erro }: { ofertas: OfertaVendida[] | null; erro: string }) {
+  if (erro) return <p style={{ ...textoModal, color: 'var(--text-error)' }}>{erro}</p>
+  if (ofertas === null) return <p style={textoModal}>Carregando…</p>
+  if (ofertas.length === 0) return <p style={textoModal}>Sem vendas nesse dia.</p>
+
+  const totalQtd = ofertas.reduce((a, o) => a + o.quantidade, 0)
+  const totalReceita = ofertas.reduce((a, o) => a + Number(o.receita), 0)
+  return (
+    <div>
+      <p style={{ margin: '0 0 12px', fontSize: 12, color: 'var(--text-faint)' }}>
+        Total: <b style={{ color: 'var(--text)' }}>{formatNum(totalQtd)}</b>{' '}
+        {totalQtd === 1 ? 'venda' : 'vendas'} ·{' '}
+        <b style={{ color: 'var(--text)' }}>{formatBRL(totalReceita)}</b>
+      </p>
+      <div style={{ display: 'grid', gap: 8 }}>
+        {ofertas.map((o, i) => (
+          <LinhaOfertaDoDia key={`${o.produto}-${o.oferta_codigo ?? i}`} oferta={o} />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function LinhaOfertaDoDia({ oferta: o }: { oferta: OfertaVendida }) {
+  const nomeOferta =
+    o.oferta_nome || (o.oferta_codigo ? '(oferta sem nome)' : 'Venda sem código de oferta')
+  return (
+    <div style={linhaDia}>
+      <span style={{ width: 3, alignSelf: 'stretch', background: '#7C6AF7', borderRadius: 2 }} />
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <p style={{ ...textoCortado, fontSize: 13, fontWeight: 500, color: 'var(--text)' }} title={o.produto}>
+          {o.produto}
+        </p>
+        <p style={{ ...textoCortado, margin: '2px 0 0', fontSize: 11, color: 'var(--text-faint)' }} title={nomeOferta}>
+          {nomeOferta}
+          {o.oferta_codigo && ` · cód ${o.oferta_codigo}`}
+        </p>
+      </div>
+      <span style={{ fontSize: 12, color: 'var(--text-faint)', whiteSpace: 'nowrap', width: 80, textAlign: 'right' }}>
+        {formatNum(o.quantidade)} {o.quantidade === 1 ? 'venda' : 'vendas'}
+      </span>
+      <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', width: 100, textAlign: 'right' }}>
+        {formatBRL(Number(o.receita))}
+      </span>
+    </div>
+  )
+}
+
+const textoModal: React.CSSProperties = { margin: 0, fontSize: 13, color: 'var(--text-faint)' }
+
+const textoCortado: React.CSSProperties = {
+  margin: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+}
+
+const linhaDia: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 12,
+  padding: '10px 12px',
+  background: 'var(--surface-2)',
+  border: '1px solid var(--border)',
+  borderRadius: 8,
+  minWidth: 0,
 }
 
 function TabelaOfertas({ grupos }: { grupos: ProdutoVendido[] }) {

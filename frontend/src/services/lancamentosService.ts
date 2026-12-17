@@ -4,6 +4,7 @@ import type {
   LancamentoVendasPainel,
   LeadsPorUtmContent,
   NovoLancamentoPayload,
+  OfertaVendida,
   Pasta,
   PontoVelocidade,
   SendflowLeads,
@@ -94,6 +95,12 @@ export const lancamentosService = {
   painelVendas: (id: string) =>
     api
       .get<LancamentoVendasPainel>(`/api/lancamentos/${id}/vendas`)
+      .then((r) => r.data),
+
+  /** Drill-down do gráfico: ofertas que venderam no dia (YYYY-MM-DD). */
+  vendasDoDia: (id: string, dia: string) =>
+    api
+      .get<OfertaVendida[]>(`/api/lancamentos/${id}/vendas-do-dia`, { params: { dia } })
       .then((r) => r.data),
 
   /** Troca a seleção inteira de ofertas/produtos e devolve o painel recalculado. */

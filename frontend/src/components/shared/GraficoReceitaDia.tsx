@@ -11,9 +11,21 @@ import {
 import { formatBRL, formatNum } from '@/lib/tokens'
 import type { PontoReceita } from '@/types'
 
-type Ponto = Pick<PontoReceita, 'receita' | 'quantidade'> & { data: string }
+type Ponto = Pick<PontoReceita, 'receita' | 'quantidade'> & {
+  /** Rótulo do eixo (DD/MM). */
+  data: string
+  /** Dia completo YYYY-MM-DD — necessário pro clique (onClickDia). */
+  dia?: string
+}
 
-export function GraficoReceitaDia({ dados }: { dados: Ponto[] }) {
+export function GraficoReceitaDia({
+  dados,
+  onClickDia,
+}: {
+  dados: Ponto[]
+  /** Chamado quando o usuário clica num dia do gráfico. `dia` é YYYY-MM-DD. */
+  onClickDia?: (dia: string) => void
+}) {
   const barSize = dados.length > 20 ? 8 : 20
   return (
     <div
@@ -51,7 +63,19 @@ export function GraficoReceitaDia({ dados }: { dados: Ponto[] }) {
         </div>
       </div>
       <ResponsiveContainer width="100%" height={240}>
-        <ComposedChart data={dados} barSize={barSize}>
+        <ComposedChart
+          data={dados}
+          barSize={barSize}
+          onClick={
+            onClickDia
+              ? (state) => {
+                  const dia = state?.activePayload?.[0]?.payload?.dia as string | undefined
+                  if (dia) onClickDia(dia)
+                }
+              : undefined
+          }
+          style={onClickDia ? { cursor: 'pointer' } : undefined}
+        >
           <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
           <XAxis
             dataKey="data"
