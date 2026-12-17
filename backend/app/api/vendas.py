@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
 from app.middleware.auth import verify_token
+from app.schemas.lancamento_vendas import OfertaVendida
 from app.schemas.venda import (
     DuplicadasPaginado,
     ForcarNoDashUpdate,
@@ -125,6 +126,19 @@ async def vendas_por_dia(
     _: dict = Depends(verify_token),
 ):
     return await vendas_service.por_dia(db, inicio, fim, produtos, oferta)
+
+
+@router.get("/ofertas-do-dia", response_model=list[OfertaVendida])
+async def ofertas_do_dia(
+    dia: date = Query(..., description="Data no formato YYYY-MM-DD (BRT)"),
+    produtos: list[str] | None = Query(default=None),
+    oferta: str | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    _: dict = Depends(verify_token),
+):
+    """Drill-down do gráfico 'Receita por dia': ofertas que venderam no dia
+    clicado, com os mesmos filtros de produto/oferta da tela."""
+    return await vendas_service.ofertas_do_dia(db, dia, produtos, oferta)
 
 
 @router.get("/por-produto", response_model=list[ProdutoRanking])

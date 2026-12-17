@@ -5,6 +5,7 @@ import { FiltroData } from '@/components/shared/FiltroData'
 import { GraficoReceitaDia } from '@/components/shared/GraficoReceitaDia'
 import { KPICard } from '@/components/shared/KPICard'
 import { Modal } from '@/components/shared/Modal'
+import { ModalVendasDoDia } from '@/components/shared/ModalVendasDoDia'
 import { useAutoRefresh } from '@/hooks/useAutoRefresh'
 import { extrairErro } from '@/lib/erro'
 import { formatBRL, formatBRLPreciso, formatNum } from '@/lib/tokens'
@@ -49,6 +50,8 @@ export function Vendas() {
   // Modal de remoção de venda manual
   const [modalRemover, setModalRemover] = useState(false)
   const [modalDuplicadas, setModalDuplicadas] = useState(false)
+  // Dia clicado no gráfico (YYYY-MM-DD) — abre o modal com as ofertas do dia
+  const [diaDetalhe, setDiaDetalhe] = useState<string | null>(null)
 
   const abrirOfertas = (nomeProduto: string) => {
     setProdutoModal(nomeProduto)
@@ -110,6 +113,7 @@ export function Vendas() {
       porDia
         .filter((p) => typeof p.data === 'string' && p.data.length >= 10)
         .map((p) => ({
+          dia: p.data.slice(0, 10),
           data: p.data.slice(8, 10) + '/' + p.data.slice(5, 7),
           receita: Number(p.receita) || 0,
           quantidade: Number(p.quantidade) || 0,
@@ -414,11 +418,17 @@ export function Vendas() {
 
       <div style={{ marginBottom: '1.5rem', opacity: carregando ? 0.5 : 1 }}>
         {porDiaFormatado.length > 0 ? (
-          <GraficoReceitaDia dados={porDiaFormatado} />
+          <GraficoReceitaDia dados={porDiaFormatado} onClickDia={setDiaDetalhe} />
         ) : (
           <CardVazio titulo="Receita por dia" mensagem="Sem vendas no período selecionado." />
         )}
       </div>
+
+      <ModalVendasDoDia
+        dia={diaDetalhe}
+        carregar={(dia) => vendasService.ofertasDoDia(dia, filtro)}
+        onFechar={() => setDiaDetalhe(null)}
+      />
 
       <Modal
         aberto={produtoModal !== null}

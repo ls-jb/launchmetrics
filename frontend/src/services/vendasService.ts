@@ -2,6 +2,7 @@ import { api } from './api'
 import type {
   DuplicadasPaginado,
   OfertaBreakdown,
+  OfertaVendida,
   PontoReceita,
   ProdutoRanking,
   ResumoVendas,
@@ -48,6 +49,21 @@ export const vendasService = {
   porDia: (f: FiltroVendas) =>
     api
       .get<PontoReceita[]>('/api/vendas/por-dia', paramsDe(f))
+      .then((r) => r.data),
+
+  /** Drill-down do gráfico: ofertas que venderam no dia (YYYY-MM-DD), com
+   *  os mesmos filtros de produto/oferta da tela. */
+  ofertasDoDia: (dia: string, f: FiltroVendas) =>
+    api
+      .get<OfertaVendida[]>('/api/vendas/ofertas-do-dia', {
+        // undefined = o axios não manda o parâmetro (sem filtro)
+        params: {
+          dia,
+          produtos: f.produtos?.length ? f.produtos : undefined,
+          oferta: f.oferta || undefined,
+        },
+        paramsSerializer: { indexes: null },
+      })
       .then((r) => r.data),
 
   porProduto: (f: FiltroVendas) =>

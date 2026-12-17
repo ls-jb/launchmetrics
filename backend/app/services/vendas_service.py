@@ -24,6 +24,7 @@ pensam o dia em horário de Brasília."""
 
 from sqlalchemy import (
     Date,
+    Select,
     String,
     and_,
     case,
@@ -38,6 +39,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from fastapi import BackgroundTasks
 
 from app.models import OfertaPreco, Venda
+from app.schemas.lancamento_vendas import OfertaVendida
 from app.schemas.venda import (
     OfertaBreakdown,
     OfertaPrecoUpsert,
@@ -178,6 +180,44 @@ async def por_dia(
     rows = (await db.execute(stmt)).all()
     return [
         PontoReceita(data=r.dia, receita=r.receita, quantidade=r.quantidade)
+        for r in rows
+    ]
+
+
+def _stmt_ofertas_do_dia(dia: date, produtos: list[str] | None, oferta: str | None) -> Select:
+    """Vendas de um dia de Brasília agrupadas por produto × oferta, maior
+    receita primeiro. Mesmos filtros e regras do gráfico, então a soma bate
+    com a barra do dia."""
+    sub = _vendas_efetivas(dia, dia, produtos, oferta)
+    receita = func.sum(sub.c.valor_efetivo)
+    return (
+        select(
+            sub.c.produto,
+            sub.c.oferta_codigo,
+            sub.c.oferta_nome,
+            func.count().label("quantidade"),
+            receita.label("receita"),
+        )
+        .select_from(sub)
+        .group_by(sub.c.produto, sub.c.oferta_codigo, sub.c.oferta_nome)
+        .order_by(receita.desc(), func.count().desc(), sub.c.produto)
+    )
+
+
+async def ofertas_do_dia(
+    db: AsyncSession, dia: date, produtos: list[str] | None, oferta: str | None
+) -> list[OfertaVendida]:
+    """Drill-down do gráfico 'Receita por dia': quais ofertas venderam no
+    dia clicado, respeitando os filtros de produto e oferta da tela."""
+    rows = (await db.execute(_stmt_ofertas_do_dia(dia, produtos, oferta))).all()
+    return [
+        OfertaVendida(
+            produto=r.produto,
+            oferta_codigo=r.oferta_codigo,
+            oferta_nome=r.oferta_nome,
+            quantidade=int(r.quantidade),
+            receita=Decimal(r.receita),
+        )
         for r in rows
     ]
 
