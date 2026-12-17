@@ -33,6 +33,7 @@ from sqlalchemy import (
     select,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from fastapi import BackgroundTasks
 
@@ -163,7 +164,7 @@ async def por_dia(
     oferta: str | None,
 ) -> list[PontoReceita]:
     sub = _vendas_efetivas(inicio, fim, produtos, oferta)
-    dia = cast(sub.c.data_venda, Date).label("dia")
+    dia = _dia_br(sub.c.data_venda).label("dia")
     stmt = (
         select(
             dia,
@@ -507,6 +508,12 @@ async def atualizar_forcar_no_dash(
 # ============================================================
 # Helpers
 # ============================================================
+def _dia_br(data_venda: ColumnElement) -> ColumnElement:
+    """Dia de Brasília de um timestamp. O banco roda em UTC: um cast direto
+    pra Date jogava as vendas das 21h-23h59 de Brasília no dia seguinte."""
+    return cast(func.timezone(BR_TZ.key, data_venda), Date)
+
+
 def _range_utc(inicio: date, fim: date) -> tuple[datetime, datetime]:
     """Converte YYYY-MM-DD em range [inicio_00_BRT, fim+1_00_BRT) e devolve em
     UTC. O usuário pensa em dias no fuso de Brasília (UTC-3); usar UTC puro
